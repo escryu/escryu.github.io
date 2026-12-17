@@ -1,4 +1,4 @@
-const CACHE = 'jarvis-v5';
+const CACHE = 'jarvis-v6';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './facts.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

@@ -59,7 +59,14 @@ function audio() {
   if (AC.state === 'suspended') AC.resume();
   return AC;
 }
-try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+// iOS 오디오 세션: 마이크를 쓰는 동안만 'play-and-record', 끝나면 'playback'으로 되돌려 이어폰 출력을 유지
+function setSession(type) { try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) {} }
+function restoreRoute() {
+  setSession('playback');
+  // 경로가 바뀐 뒤 오디오 엔진을 한 번 깨워 현재 출력(이어폰)으로 다시 붙임
+  if (AC && AC.state === 'running') AC.suspend().then(() => AC.resume()).catch(() => {});
+}
+setSession('playback');
 function tone(freq, start, dur, vol = 0.25, type = 'sine', dest) {
   const a = audio(); if (!a) return;
   const o = a.createOscillator(), g = a.createGain();
@@ -328,13 +335,15 @@ function listen() {
   };
   rec.onend = () => {
     clearTimeout(recGuard);
+    restoreRoute();
     if (state === 'listen') setState('idle');
     const t = (finalTxt || interim).trim();
     $('#input').value = '';
     if (t) handle(t);
   };
+  setSession('play-and-record');
   try { rec.start(); setState('listen'); chirp(true); recGuard = setTimeout(() => { try { rec.stop(); } catch (x) {} }, 9000); }
-  catch (e) { toast('음성 인식을 시작할 수 없어요.'); }
+  catch (e) { restoreRoute(); toast('음성 인식을 시작할 수 없어요.'); }
 }
 
 /* ───────────── 한국어 숫자 정규화 ───────────── */
@@ -395,7 +404,8 @@ function clockFmt(ms, tenth) {
 /* ───────────── 타이머 · 스톱워치 ───────────── */
 let timers = LS.get('timers', []).filter(t => t.end > Date.now() - 60000); // {id,end,total,label}
 const saveTimers = () => LS.set('timers', timers);
-const sw = Object.assign({ start: 0, acc: 0, run: false }, LS.get('sw', {}));
+const sw = Object.assign({ start: 0, acc: 0, run: false, laps: [] }, LS.get('sw', {}));
+if (!Array.isArray(sw.laps)) sw.laps = [];
 const saveSw = () => LS.set('sw', sw);
 const swElapsed = () => sw.acc + (sw.run ? Date.now() - sw.start : 0);
 function parseDur(s) {
@@ -569,7 +579,7 @@ async function ensureLoc(force) {
   return loc;
 }
 async function fetchWx(l) {
-  return getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${l.lat}&longitude=${l.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4&wind_speed_unit=ms`);
+  return getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${l.lat}&longitude=${l.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4&wind_speed_unit=ms`);
 }
 async function updateWx(force) {
   if (!force && wx && Date.now() - wxTs < 15 * 60000) return wx;
@@ -581,17 +591,50 @@ async function updateWx(force) {
     return wx;
   } catch (e) { $('#wDesc').textContent = '날씨 정보를 가져오지 못했습니다'; return null; }
 }
+function wxIcon(code, day) {
+  const cloud = '<path class="drift" d="M18 44h28a10 10 0 0 0 0-20 14 14 0 0 0-26-3A11 11 0 0 0 18 44z" fill="rgba(0,0,0,.35)" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>';
+  const sun = (x, y, r) => `<g class="spin" style="transform-origin:${x}px ${y}px"><circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="currentColor" stroke-width="2.4"/>${Array.from({ length: 8 }, (_, i) => { const a = i * Math.PI / 4; return `<line x1="${x + Math.cos(a) * (r + 4)}" y1="${y + Math.sin(a) * (r + 4)}" x2="${x + Math.cos(a) * (r + 9)}" y2="${y + Math.sin(a) * (r + 9)}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`; }).join('')}</g>`;
+  const moon = (x, y) => `<path d="M${x + 6} ${y - 13}a14 14 0 1 0 9 22 11 11 0 0 1-9-22z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>`;
+  const drops = n => Array.from({ length: n }, (_, i) => `<line class="drop" style="animation-delay:${i * 0.3}s" x1="${22 + i * 9}" y1="48" x2="${19 + i * 9}" y2="56" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`).join('');
+  const flakes = Array.from({ length: 3 }, (_, i) => `<circle class="flake" style="animation-delay:${i * 0.7}s" cx="${22 + i * 10}" cy="50" r="2.2" fill="currentColor"/>`).join('');
+  let g;
+  if (code <= 1) g = day ? sun(32, 32, 11) : moon(30, 32);
+  else if (code === 2) g = (day ? sun(24, 22, 8) : moon(22, 22)) + cloud;
+  else if (code === 3) g = cloud;
+  else if (code === 45 || code === 48) g = [24, 32, 40].map((y, i) => `<line class="drift" x1="${12 + i * 3}" y1="${y}" x2="${52 - i * 2}" y2="${y}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`).join('');
+  else if (code >= 71 && code <= 77 || code === 85 || code === 86) g = cloud + flakes;
+  else if (code >= 95) g = cloud + '<polygon class="bolt" points="33,40 26,52 32,52 28,62 40,47 34,47 38,40" fill="currentColor"/>';
+  else g = cloud + drops(code >= 63 && code !== 80 ? 4 : 3);
+  return `<svg viewBox="0 0 64 64">${g}</svg>`;
+}
 function renderWx() {
   if (!wx) return;
   const c = wx.current, d = wx.daily;
   $('#wPlace').textContent = wx.place || '';
   $('#wTemp').textContent = Math.round(c.temperature_2m) + '°';
   $('#wDesc').textContent = WMO[c.weather_code] || '';
+  $('#wIcon').innerHTML = wxIcon(c.weather_code, c.is_day !== 0);
   $('#wMeta').innerHTML = `체감 ${Math.round(c.apparent_temperature)}° · 습도 ${c.relative_humidity_2m}% · 바람 ${c.wind_speed_10m.toFixed(1)}m/s<br>오늘 ${Math.round(d.temperature_2m_min[0])}° / ${Math.round(d.temperature_2m_max[0])}° · 강수확률 ${d.precipitation_probability_max[0] ?? 0}%`;
+  // 12시간 기온·강수 그래프
+  const h = wx.hourly;
+  if (h && h.time) {
+    const cur = (c.time || '').slice(0, 13);
+    let i0 = h.time.findIndex(t => t.slice(0, 13) === cur); if (i0 < 0) i0 = 0;
+    const idx = Array.from({ length: 13 }, (_, k) => i0 + k).filter(i => i < h.time.length);
+    const T = idx.map(i => h.temperature_2m[i]), P = idx.map(i => h.precipitation_probability[i] || 0);
+    const lo = Math.min(...T) - 1, hi = Math.max(...T) + 1, X = k => k / (idx.length - 1) * 300, Y = v => 52 - (v - lo) / (hi - lo) * 44;
+    const bars = P.map((p, k) => `<rect x="${X(k) - 6}" y="${60 - p * 0.55}" width="12" height="${p * 0.55}" fill="rgba(${RGB.join(',')},.18)"/>`).join('');
+    const pts = T.map((v, k) => `${X(k).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+    const area = `0,60 ${pts} 300,60`;
+    $('#wChart').innerHTML = `${bars}<polygon points="${area}" fill="rgba(${RGB.join(',')},.08)"/><polyline points="${pts}" fill="none" stroke="rgb(${RGB.join(',')})" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
+      T.map((v, k) => k % 3 === 0 ? `<circle cx="${X(k)}" cy="${Y(v)}" r="2.5" fill="rgb(${RGB.join(',')})" vector-effect="non-scaling-stroke"/>` : '').join('');
+    $('#wHours').innerHTML = idx.filter((_, k) => k % 3 === 0).map((i, j) => `<span><b>${Math.round(h.temperature_2m[i])}°</b>${j === 0 ? '지금' : new Date(h.time[i]).getHours() + '시'}</span>`).join('');
+  }
   $('#wDays').innerHTML = [1, 2, 3].map(i => {
     const dt = new Date(d.time[i] + 'T00:00');
     return `<div><b>${i === 1 ? '내일' : DOW[dt.getDay()] + '요일'}</b>${WMO[d.weather_code[i]] || ''}<br>${Math.round(d.temperature_2m_min[i])}° / ${Math.round(d.temperature_2m_max[i])}°</div>`;
   }).join('');
+  renderTicker();
 }
 function wxSentence(j, day, place) {
   const d = j.daily;
@@ -888,7 +931,7 @@ async function route(raw) {
 
   // 스톱워치
   if (/스톱워치|스탑워치|측정|초시계/.test(n) || (sw.run || sw.acc) && /^(정지|멈춰|스톱|계속|다시시작|재개|초기화|리셋|몇초|얼마나|기록)/.test(n)) {
-    if (/(초기화|리셋|리셋해|지워|끝내|종료)/.test(n)) { const e = swElapsed(); sw.run = false; sw.acc = 0; saveSw(); renderPlates(); return e ? `스톱워치를 초기화했습니다. 기록은 ${durKo(e)}였습니다.` : '스톱워치를 초기화했습니다.'; }
+    if (/(초기화|리셋|리셋해|지워|끝내|종료)/.test(n)) { const e = swElapsed(); sw.run = false; sw.acc = 0; sw.laps = []; saveSw(); renderPlates(); return e ? `스톱워치를 초기화했습니다. 기록은 ${durKo(e)}였습니다.` : '스톱워치를 초기화했습니다.'; }
     if (/(정지|멈춰|스톱|일시|그만|중지)/.test(n) && !/시작/.test(n)) {
       if (!sw.run) return sw.acc ? `이미 멈춰 있습니다. 기록은 ${durKo(sw.acc)}입니다.` : '스톱워치가 실행 중이 아닙니다.';
       sw.acc = swElapsed(); sw.run = false; saveSw(); renderPlates(); return `정지. ${durKo(sw.acc)}입니다.`;
@@ -1038,26 +1081,56 @@ const keepAwakeHint = () => !wakeLock;
 /* ───────────── 렌더링 ───────────── */
 function renderStatus() {
   const items = [
-    ['상태', STATE_KO[state] || state],
-    ['AI 코어', S.aiKey ? 'CLAUDE 연결' : '기본 모드'],
-    ['위치', loc ? (loc.name || '확인됨') : '확인 중'],
-    ['음성 인식', SR ? '사용 가능' : '입력창 사용'],
-    ['목소리', S.ttsKey ? 'GOOGLE AI' : '기기 음성'],
-    ['화면 유지', wakeLock ? 'ON' : 'OFF'],
-    ['음악', Music.on ? '재생 중' : '—'],
-    ['기억', getMem().length + '개']
+    ['', STATE_KO[state] || state, true],
+    ['AI', S.aiKey ? 'CLAUDE' : 'LOCAL'],
+    ['VOICE', S.ttsKey ? 'GOOGLE' : 'DEVICE'],
+    ['MIC', SR ? 'READY' : 'TEXT'],
+    ['SCREEN', wakeLock ? 'LOCK ON' : 'AUTO'],
+    ['LOC', loc ? (loc.name || 'OK') : '...'],
+    ['MEM', String(getMem().length)]
   ];
-  $('#status').innerHTML = items.map(([a, b]) => `<li><span>${a}</span><span>${b}</span></li>`).join('');
+  $('#chips').innerHTML = items.map(([a, b, live]) => `<span class="chip${live ? ' live' : ''}">${a}<b>${b}</b></span>`).join('');
+  const mb = $('#qMusic'); if (mb) { mb.classList.toggle('on', Music.on); mb.textContent = Music.on ? '❚❚ 배경음악' : '▶ 배경음악'; }
 }
+let plateSig = '';
 function renderPlates() {
-  const out = [];
-  if (ring) out.push(`<div class="plate ring"><span>${ring.kind === 'alarm' ? '⏰ ALARM' : '⏱ TIME UP'}</span><b>탭해서 끄기</b></div>`);
-  timers.slice().sort((a, b) => a.end - b.end).forEach(t => out.push(`<div class="plate"><span>TIMER ${durKo(t.total)}</span><b>${clockFmt(t.end - Date.now() + 999)}</b></div>`));
+  const tl = timers.slice().sort((a, b) => a.end - b.end), al = alarms.slice().sort((a, b) => a.at - b.at).slice(0, 4);
+  const sig = (ring ? 'R' + ring.kind : '') + '|' + tl.map(t => t.id).join(',') + '|' + al.map(a => a.id + ':' + a.at).join(',');
+  const pl = $('#plates');
+  if (sig !== plateSig) {
+    plateSig = sig;
+    const out = [];
+    if (ring) out.push(`<div class="plate ring" data-act="ring"><span>${ring.kind === 'alarm' ? '⏰ ALARM' : '⏱ TIME UP'}</span><b>탭해서 끄기</b></div>`);
+    tl.forEach(t => out.push(`<div class="plate" data-tid="${t.id}"><span>TIMER ${durKo(t.total)}</span><div class="pb"><b data-time></b><button type="button" data-act="tplus" data-id="${t.id}" aria-label="1분 추가">+1</button><button type="button" data-act="tdel" data-id="${t.id}" aria-label="취소">✕</button></div><i class="bar"></i></div>`));
+    al.forEach(a => out.push(`<div class="plate"><span>ALARM</span><div class="pb"><b style="font-size:14px">${alarmText(a)}</b><button type="button" data-act="adel" data-id="${a.id}" aria-label="알람 삭제">✕</button></div></div>`));
+    pl.innerHTML = out.join('');
+  }
+  tl.forEach(t => {
+    const el = pl.querySelector(`[data-tid="${t.id}"]`); if (!el) return;
+    el.querySelector('[data-time]').textContent = clockFmt(t.end - Date.now() + 999);
+    el.querySelector('.bar').style.width = (100 * Math.max(0, (t.end - Date.now()) / t.total)).toFixed(1) + '%';
+  });
+  renderSw();
+}
+function renderSw() {
   const e = swElapsed();
-  if (sw.run || e) out.push(`<div class="plate"><span>STOPWATCH${sw.run ? '' : ' ∥'}</span><b>${clockFmt(e, true)}</b></div>`);
-  alarms.slice().sort((a, b) => a.at - b.at).slice(0, 3).forEach(a => out.push(`<div class="plate"><span>ALARM</span><b style="font-size:15px">${alarmText(a)}</b></div>`));
-  const html = out.join('');
-  const pl = $('#plates'); if (pl._h !== html) { pl.innerHTML = html; pl._h = html; }
+  $('#swTime').textContent = clockFmt(e, true);
+  const go = $('#swGo'); go.textContent = sw.run ? '❚❚ 정지' : (e ? '▶ 계속' : '▶ 시작'); go.classList.toggle('on', sw.run);
+  const lh = sw.laps.map((l, i) => `<div><span>랩 ${i + 1}</span><span>+${clockFmt(l - (sw.laps[i - 1] || 0), true)}</span><span>${clockFmt(l, true)}</span></div>`).reverse().join('');
+  const lp = $('#swLaps'); if (lp._h !== lh) { lp.innerHTML = lh; lp._h = lh; }
+}
+let calKey = '';
+function renderCal(d) {
+  const key = d.toDateString() + S.bday; if (key === calKey) return; calKey = key;
+  const y = d.getFullYear(), m = d.getMonth(), first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
+  const bm = (S.bday || '').match(/(\d{1,2})\D+(\d{1,2})/);
+  let h = `<div class="ch"><span>${y}. ${pad(m + 1)}</span><span>CALENDAR</span></div><div class="cg">` + DOW.map((w, i) => `<span class="w${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}">${w}</span>`).join('');
+  for (let i = 0; i < first; i++) h += '<span class="o">.</span>';
+  for (let dd = 1; dd <= days; dd++) {
+    const wd = (first + dd - 1) % 7, cls = [dd === d.getDate() ? 't' : '', wd === 0 ? 'sun' : wd === 6 ? 'sat' : '', bm && +bm[1] === m + 1 && +bm[2] === dd ? 'b' : ''].filter(Boolean).join(' ');
+    h += `<span class="${cls}">${dd}</span>`;
+  }
+  $('#cal').innerHTML = h + '</div>';
 }
 function renderClock() {
   const d = new Date();
@@ -1065,7 +1138,87 @@ function renderClock() {
   $('#secs').textContent = pad(d.getSeconds());
   $('#date').textContent = `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${DOW[d.getDay()]}요일`;
   $('#greet').textContent = isBday(d) ? `🎂 생일 축하합니다, ${S.name}` : greeting();
+  const p = (d - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5;
+  $('#dayFill').style.width = (p * 100).toFixed(2) + '%';
+  $('#dayTxt').innerHTML = `<span>DAY ${Math.floor(p * 100)}%</span><span>${Math.ceil((new Date(d.getFullYear() + 1, 0, 1) - d) / 864e5)} DAYS TO ${d.getFullYear() + 1}</span>`;
+  renderCal(d);
 }
+let tickerFact = '';
+function renderTicker() {
+  const items = [];
+  const d = new Date();
+  items.push(['TODAY', `${d.getMonth() + 1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일`]);
+  if (wx) items.push(['WEATHER', `${wx.place || ''} ${WMO[wx.current.weather_code] || ''} ${Math.round(wx.current.temperature_2m)}° · 최저 ${Math.round(wx.daily.temperature_2m_min[0])}° 최고 ${Math.round(wx.daily.temperature_2m_max[0])}° · 강수 ${wx.daily.precipitation_probability_max[0] ?? 0}%`]);
+  const na = alarms.slice().sort((a, b) => a.at - b.at)[0];
+  if (na) items.push(['NEXT ALARM', alarmText(na)]);
+  if (timers.length) items.push(['TIMERS', timers.length + '개 실행 중']);
+  if (!tickerFact) tickerFact = fact();
+  items.push(['DID YOU KNOW', tickerFact]);
+  items.push(['TIP', ['“10분만 재줘”라고 말해 보세요', '“아이유 노래 틀어줘”로 노래를 찾을 수 있어요', '스페이스바로도 말할 수 있어요', '“기억해”로 무엇이든 기억시켜 보세요'][d.getMinutes() % 4]]);
+  const el = $('#tickerIn');
+  const html = items.map(([k, v]) => `<b>${k}</b>${v.replace(/</g, '&lt;')}`).join('');
+  if (el._h === html) return;
+  el._h = html; el.innerHTML = html;
+  el.style.animationDuration = Math.max(30, el.textContent.length * 0.28) + 's';
+}
+
+/* ───────────── 빠른 실행 (터치) ───────────── */
+function addTimer(ms) {
+  const tid = Date.now(); timers.push({ id: tid, end: Date.now() + ms, total: ms }); saveTimers(); renderPlates(); renderTicker();
+  lastMade = { kind: 'timer', id: tid, ts: Date.now() };
+}
+function tapFx() { lastAct = Date.now(); audio(); chirp(true); }
+document.querySelectorAll('[data-min]').forEach(b => b.addEventListener('click', () => {
+  tapFx(); const m = +b.dataset.min; addTimer(m * 60000); log('sys', `⏱ ${m}분 타이머 시작`); toast(`${m}분 타이머를 시작했어요`);
+}));
+function openTimeDlg(mode) {
+  const f = $('#timeForm'); $('#timeDlg').dataset.mode = mode;
+  $('#timeTitle').textContent = mode === 'timer' ? '타이머 직접 설정' : '알람 추가';
+  $('#tdTimer').style.display = mode === 'timer' ? '' : 'none';
+  $('#tdAlarm').style.display = mode === 'alarm' ? '' : 'none';
+  if (mode === 'alarm') { const d = new Date(Date.now() + 3600000); f.elements.at.value = pad(d.getHours()) + ':00'; f.elements.daily.checked = false; }
+  $('#timeDlg').showModal();
+}
+$('#qTimerCustom').addEventListener('click', () => { tapFx(); openTimeDlg('timer'); });
+$('#qAlarm').addEventListener('click', () => { tapFx(); openTimeDlg('alarm'); });
+$('#timeDlg').addEventListener('close', () => {
+  if ($('#timeDlg').returnValue !== 'ok') return;
+  const f = $('#timeForm');
+  if ($('#timeDlg').dataset.mode === 'timer') {
+    const ms = ((+f.elements.min.value || 0) * 60 + (+f.elements.sec.value || 0)) * 1000;
+    if (ms <= 0 || ms > 24 * 3600000) return toast('1초에서 24시간 사이로 정해 주세요');
+    addTimer(ms); log('sys', `⏱ ${durKo(ms)} 타이머 시작`); toast(`${durKo(ms)} 타이머를 시작했어요`);
+  } else {
+    const v = f.elements.at.value; if (!v) return;
+    const [hh, mi] = v.split(':').map(Number), at = new Date(); at.setHours(hh, mi, 0, 0); if (at <= new Date()) at.setDate(at.getDate() + 1);
+    if (alarms.some(a => Math.abs(a.at - at) < 30000)) return toast('같은 시각의 알람이 이미 있어요');
+    const a = { id: Date.now(), at: +at, daily: f.elements.daily.checked };
+    alarms.push(a); saveAlarms(); renderPlates(); renderTicker(); lastMade = { kind: 'alarm', id: a.id, ts: Date.now() };
+    log('sys', `⏰ ${alarmText(a)} 알람 추가`); toast(`${alarmText(a)} 알람을 맞췄어요`);
+  }
+});
+$('#swGo').addEventListener('click', () => {
+  tapFx();
+  if (sw.run) { sw.acc = swElapsed(); sw.run = false; } else { sw.start = Date.now(); sw.run = true; }
+  saveSw(); renderSw();
+});
+$('#swLap').addEventListener('click', () => {
+  tapFx(); if (!sw.run) return toast('스톱워치가 돌고 있을 때 랩을 기록할 수 있어요');
+  sw.laps.push(swElapsed()); if (sw.laps.length > 99) sw.laps.shift(); saveSw(); renderSw();
+});
+$('#swReset').addEventListener('click', () => { tapFx(); sw.run = false; sw.acc = 0; sw.laps = []; saveSw(); renderSw(); });
+$('#qMusic').addEventListener('click', () => { tapFx(); Music.on ? Music.stop() : Music.start(); renderStatus(); });
+$('#qVolUp').addEventListener('click', () => { tapFx(); if (!Music.on) { Music.start(); renderStatus(); } toast('배경음악 볼륨 ' + Music.volume(0.1) + '%'); });
+$('#qVolDn').addEventListener('click', () => { tapFx(); toast('배경음악 볼륨 ' + Music.volume(-0.1) + '%'); });
+$('#plates').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = +b.dataset.id, act = b.dataset.act; lastAct = Date.now();
+  if (act === 'ring') { ringStop(); renderPlates(); return; }
+  if (act === 'tdel') { timers = timers.filter(t => t.id !== id); saveTimers(); toast('타이머를 취소했어요'); }
+  if (act === 'tplus') { const t = timers.find(x => x.id === id); if (t) { t.end += 60000; t.total += 60000; saveTimers(); toast('1분 추가했어요'); } plateSig = ''; }
+  if (act === 'adel') { alarms = alarms.filter(a => a.id !== id); saveAlarms(); toast('알람을 삭제했어요'); }
+  renderPlates(); renderTicker();
+});
 
 /* ───────────── 캔버스 HUD ───────────── */
 const cv = $('#fx'), g = cv.getContext('2d');
@@ -1198,6 +1351,30 @@ function frame(ts) {
     g.globalAlpha = 1;
     arc(R * (0.5 + p * 3.2), 0, Math.PI * 2, 6 * (1 - p) + 1, rgba(C, (1 - p) * 0.9));
     arc(R * (0.4 + p * 2.2), 0, Math.PI * 2, 2, rgba([255, 255, 255], (1 - p) * 0.6));
+  }
+  // 회전하는 문자 링 + 공전 위성
+  const ringA = inIntro ? clamp01((iT - BOOM) / 800) : 1;
+  if (ringA > 0) {
+    g.globalAlpha = ringA * 0.75;
+    const now2 = new Date();
+    const txt = `J.A.R.V.I.S  ·  SYSTEM ONLINE  ·  ${pad(now2.getHours())}:${pad(now2.getMinutes())}:${pad(now2.getSeconds())}  ·  ${(STATE_KO[state] ? state.toUpperCase() : '')}  ·  CORE ${Math.round(60 + lv * 40)}%  ·  `;
+    const tr = R * 1.2, fs = Math.max(9, Math.round(R * 0.045));
+    g.font = `500 ${fs}px ui-monospace, Menlo, monospace`; g.fillStyle = rgba(C, 0.9); g.textAlign = 'center'; g.textBaseline = 'middle';
+    const step = (fs * 0.72) / tr, n2 = Math.min(txt.length, Math.floor(Math.PI * 2 / step));
+    g.save(); g.rotate(-spin * 0.08);
+    for (let i = 0; i < n2; i++) { g.save(); g.rotate(i * step); g.translate(0, -tr); g.fillText(txt[i], 0, 0); g.restore(); }
+    g.restore();
+    // 바깥 각도 눈금 숫자
+    g.globalAlpha = ringA * 0.45; g.font = `400 ${Math.max(8, Math.round(R * 0.035))}px ui-monospace, Menlo, monospace`;
+    for (let i = 0; i < 12; i++) { const a2 = i / 12 * Math.PI * 2 - Math.PI / 2; g.fillText(String(i * 30).padStart(3, '0'), Math.cos(a2) * R * 1.32, Math.sin(a2) * R * 1.32); }
+    // 위성
+    g.globalAlpha = ringA;
+    [[1.1, 0.5, 0], [0.97, -0.8, 2.1], [1.26, 0.3, 4.2]].forEach(([rr, sp, ph]) => {
+      const an = spin * sp + ph;
+      for (let k = 0; k < 14; k++) { const aa = an - k * 0.035 * Math.sign(sp); g.fillStyle = rgba(C, (1 - k / 14) * 0.5); g.beginPath(); g.arc(Math.cos(aa) * R * rr, Math.sin(aa) * R * rr, 2.2 * (1 - k / 14), 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = 'rgba(255,255,255,0.95)'; g.beginPath(); g.arc(Math.cos(an) * R * rr, Math.sin(an) * R * rr, 2.6, 0, Math.PI * 2); g.fill();
+    });
+    g.globalAlpha = 1;
   }
   g.globalCompositeOperation = 'source-over';
   // 중앙 글자
@@ -1416,10 +1593,12 @@ setInterval(() => {
   }
 }, 250);
 setInterval(() => updateWx(), 15 * 60000);
+setInterval(() => { if (sw.run) renderSw(); }, 100);
+setInterval(() => { tickerFact = fact(); renderTicker(); }, 5 * 60000);
 
 /* ───────────── 시작 ───────────── */
 $('#ttsVoiceSel').innerHTML = GVOICES.map(([id, label]) => `<option value="${id}">${label} — ${id.replace('ko-KR-', '')}</option>`).join('');
-resize(); renderClock(); renderStatus(); renderPlates();
+resize(); renderClock(); renderStatus(); renderPlates(); renderTicker();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 

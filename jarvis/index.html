@@ -23,22 +23,41 @@
     <div class="tag">LOCAL TIME</div>
     <div id="clock">--:--<span id="secs">--</span></div>
     <div id="date">----</div>
+    <div class="dayBar"><i id="dayFill"></i></div>
+    <div id="dayTxt"></div>
     <div id="greet"></div>
+    <div id="cal"></div>
   </section>
 
+  <section id="quickBox" class="panel">
+    <div class="tag">QUICK ACCESS</div>
+    <div class="qRow"><span class="qLbl">TIMER</span>
+      <div class="qBtns">
+        <button type="button" data-min="1">1분</button><button type="button" data-min="3">3분</button><button type="button" data-min="5">5분</button>
+        <button type="button" data-min="10">10분</button><button type="button" data-min="30">30분</button><button type="button" id="qTimerCustom">직접</button>
+      </div>
+    </div>
+    <div class="swBox">
+      <div><span class="qLbl">STOPWATCH</span><div id="swTime">0:00.0</div></div>
+      <div class="qBtns"><button type="button" id="swGo" class="wide">▶ 시작</button><button type="button" id="swLap">랩</button><button type="button" id="swReset">↺</button></div>
+    </div>
+    <div id="swLaps"></div>
+    <div class="qRow"><span class="qLbl">ALARM</span><div class="qBtns"><button type="button" id="qAlarm" class="wide">＋ 알람 추가</button></div></div>
+    <div class="qRow"><span class="qLbl">MUSIC</span><div class="qBtns"><button type="button" id="qMusic" class="wide">▶ 배경음악</button><button type="button" id="qVolDn">−</button><button type="button" id="qVolUp">＋</button></div></div>
+  </section>
+
+  <div id="chips"></div>
   <section id="core" aria-label="자비스 코어 — 눌러서 말하기"></section>
+  <div id="plates"></div>
+  <div id="ticker"><div id="tickerIn"></div></div>
 
   <section id="weatherBox" class="panel">
     <div class="tag">ENVIRONMENT <span id="wPlace"></span></div>
-    <div class="wRow"><div id="wTemp">--°</div><div id="wDesc">위치 확인 중</div></div>
+    <div class="wRow"><div id="wIcon"></div><div><div id="wTemp">--°</div><div id="wDesc">위치 확인 중</div></div></div>
     <div id="wMeta"></div>
+    <svg id="wChart" viewBox="0 0 300 60" preserveAspectRatio="none"></svg>
+    <div id="wHours"></div>
     <div id="wDays"></div>
-  </section>
-
-  <section id="statusBox" class="panel">
-    <div class="tag">SYSTEM STATUS</div>
-    <ul id="status"></ul>
-    <div id="plates"></div>
   </section>
 
   <section id="logBox" class="panel">
@@ -137,6 +156,21 @@
       <button value="cancel" class="btn">취소</button>
       <button value="ok" id="saveBtn" class="btn primary">저장</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="timeDlg" class="dlg small">
+  <form method="dialog" id="timeForm">
+    <h2 id="timeTitle">타이머</h2>
+    <div id="tdTimer" class="tdRow">
+      <label>분 <input name="min" type="number" inputmode="numeric" min="0" max="1440" value="5"></label>
+      <label>초 <input name="sec" type="number" inputmode="numeric" min="0" max="59" value="0"></label>
+    </div>
+    <div id="tdAlarm">
+      <label>시각 <input name="at" type="time"></label>
+      <label class="chk"><input type="checkbox" name="daily"> 매일 반복</label>
+    </div>
+    <div class="dlgBtns"><button value="cancel" class="btn">취소</button><button value="ok" class="btn primary">시작</button></div>
   </form>
 </dialog>
 
