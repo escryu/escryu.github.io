@@ -81,6 +81,7 @@
     <h2>설정</h2>
     <label>호칭 <input name="name" placeholder="주인님"></label>
     <label>생일 (월-일) <input name="bday" placeholder="03-05"></label>
+    <p class="note" style="margin-top:4px">아래는 구글 목소리를 쓰지 않을 때의 기기 기본 목소리 설정입니다.</p>
     <label>목소리 성별
       <select name="gender"><option value="male">남성</option><option value="female">여성</option></select>
     </label>
@@ -104,7 +105,20 @@
     <label class="chk"><input type="checkbox" name="wake"> 화면 꺼지지 않게 (거치 모드)</label>
     <label class="chk"><input type="checkbox" name="hourly"> 정각마다 시간 알림</label>
     <fieldset>
-      <legend>AI 대화 (선택)</legend>
+      <legend>자연스러운 AI 목소리 (Google, 선택)</legend>
+      <p class="note">Google Cloud 음성 합성 API 키를 넣으면 사람처럼 자연스러운 목소리로 말합니다. 키는 이 iPad에만 저장되고 texttospeech.googleapis.com으로만 전송됩니다. 매달 무료 사용량이 있고 넘으면 유료입니다. 인터넷이 안 되면 기본 목소리로 말합니다.</p>
+      <label>Google API 키 <input name="ttsKey" type="password" placeholder="AIza..." autocomplete="off"></label>
+      <label>AI 목소리 <select name="ttsVoice" id="ttsVoiceSel"></select></label>
+      <details class="note"><summary>API 키 만드는 방법</summary>
+        ① console.cloud.google.com 접속 → 새 프로젝트 만들기 (결제 계정 등록 필요)<br>
+        ② 위쪽 검색창에 “Cloud Text-to-Speech API” → <b>사용</b><br>
+        ③ API 및 서비스 → 사용자 인증 정보 → <b>사용자 인증 정보 만들기 → API 키</b><br>
+        ④ 만든 키의 <b>키 제한</b>: 애플리케이션 제한은 “웹사이트”에 <code>https://escryu.github.io/*</code>, API 제한은 “Cloud Text-to-Speech API”만 선택 (키가 새어도 다른 데 못 쓰게)<br>
+        ⑤ 키를 복사해서 위 칸에 붙여넣고 ▶ 미리 듣기
+      </details>
+    </fieldset>
+    <fieldset>
+      <legend>AI 대화 (Claude, 선택)</legend>
       <p class="note">Claude API 키를 넣으면 명령이 아닌 질문에도 AI가 답합니다. 키는 이 iPad에만 저장되고 api.anthropic.com으로만 전송됩니다. 사용량만큼 요금이 청구됩니다.</p>
       <label>API 키 <input name="aiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
       <label>모델

@@ -10,7 +10,7 @@ const pad = n => String(n).padStart(2, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ───────────── 설정 ───────────── */
-const DEF = { name: '주인님', bday: '', voice: '', gender: 'male', pitch: 0, rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5' };
+const DEF = { name: '주인님', bday: '', voice: '', gender: 'male', pitch: 0, rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5', ttsKey: '', ttsVoice: 'ko-KR-Chirp3-HD-Charon' };
 const S = Object.assign({}, DEF, LS.get('settings', {}));
 const saveS = () => LS.set('settings', S);
 const COLORS = {
@@ -192,7 +192,7 @@ function pickVoice() {
 // 남성 목소리를 원하는데 기기에 없으면 높낮이를 낮춰서 보완
 function voicePitch(v) {
   const base = 1 + (+S.pitch || 0);
-  const auto = S.gender === 'male' && !S.voice && !(v && isMale(v)) ? -0.25 : 0;
+  const auto = 0;
   return Math.max(0.5, Math.min(1.6, base + auto));
 }
 function speakable(t) {
@@ -200,12 +200,61 @@ function speakable(t) {
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').replace(/\s+/g, ' ').trim();
 }
 let speakSeq = 0;
-function say(text, opts = {}) {
-  text = String(text || '').trim();
-  if (!text) return Promise.resolve();
-  if (!opts.silentLog) log('jv', text);
+/* Google Cloud 음성 합성 (자연스러운 AI 목소리) */
+const GVOICES = [
+  ['ko-KR-Chirp3-HD-Charon', '남성 · 차분한 집사 (기본)'], ['ko-KR-Chirp3-HD-Orus', '남성 · 낮고 단단한'], ['ko-KR-Chirp3-HD-Iapetus', '남성 · 또렷한'],
+  ['ko-KR-Chirp3-HD-Fenrir', '남성 · 힘 있는'], ['ko-KR-Chirp3-HD-Algenib', '남성 · 거친'], ['ko-KR-Chirp3-HD-Alnilam', '남성 · 단호한'],
+  ['ko-KR-Chirp3-HD-Enceladus', '남성 · 부드러운'], ['ko-KR-Chirp3-HD-Umbriel', '남성 · 편안한'], ['ko-KR-Chirp3-HD-Schedar', '남성 · 균형 잡힌'],
+  ['ko-KR-Chirp3-HD-Puck', '남성 · 밝은'], ['ko-KR-Chirp3-HD-Kore', '여성 · 단정한'], ['ko-KR-Chirp3-HD-Aoede', '여성 · 경쾌한'],
+  ['ko-KR-Chirp3-HD-Leda', '여성 · 젊은'], ['ko-KR-Chirp3-HD-Zephyr', '여성 · 밝은'], ['ko-KR-Neural2-C', '남성 · Neural2 (구형)'], ['ko-KR-Neural2-A', '여성 · Neural2 (구형)']
+];
+const ttsCache = new Map();
+let ttsSrc = null, ttsAn = null, ttsData = null, ttsWarned = false;
+async function gTTS(text) {
+  const key = S.ttsVoice + '|' + (+S.rate || 1) + '|' + text;
+  if (ttsCache.has(key)) return ttsCache.get(key);
+  const body = rate => JSON.stringify({ input: { text }, voice: { languageCode: 'ko-KR', name: S.ttsVoice || GVOICES[0][0] }, audioConfig: Object.assign({ audioEncoding: 'MP3' }, rate !== 1 ? { speakingRate: rate } : {}) });
+  const call = async rate => {
+    const c = new AbortController(); const tm = setTimeout(() => c.abort(), 12000);
+    try { return await fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(S.ttsKey.trim()), { method: 'POST', headers: { 'content-type': 'application/json' }, body: body(rate), signal: c.signal }); }
+    finally { clearTimeout(tm); }
+  };
+  const rate = Math.round((+S.rate || 1) * 100) / 100;
+  let r = await call(rate), j = await r.json().catch(() => ({}));
+  if (r.status === 400 && rate !== 1 && !/key/i.test((j.error && j.error.message) || '')) { r = await call(1); j = await r.json().catch(() => ({})); } // 속도 조절을 지원하지 않는 목소리
+  if (!r.ok || !j.audioContent) {
+    const m = (j.error && j.error.message) || ('HTTP ' + r.status);
+    throw new Error(r.status === 403 || r.status === 400 && /key/i.test(m) ? 'Google API 키를 확인해 주세요. (' + m.slice(0, 80) + ')' : '구글 음성 오류: ' + m.slice(0, 100));
+  }
+  const bin = atob(j.audioContent), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const a = audio();
+  const buf = await new Promise((res, rej) => a.decodeAudioData(u8.buffer, res, rej));
+  ttsCache.set(key, buf); if (ttsCache.size > 40) ttsCache.delete(ttsCache.keys().next().value);
+  return buf;
+}
+function playBuf(buf, my) {
+  return new Promise(res => {
+    const a = audio();
+    if (!ttsAn) { ttsAn = a.createAnalyser(); ttsAn.fftSize = 512; ttsData = new Uint8Array(ttsAn.fftSize); ttsAn.connect(master); }
+    stopTTS();
+    const src = a.createBufferSource(); src.buffer = buf; src.connect(ttsAn);
+    ttsSrc = src;
+    src.onended = () => { if (ttsSrc === src) ttsSrc = null; if (my === speakSeq) { Music.duck(false); if (state === 'speak') setState('idle'); } res(); };
+    setState('speak'); Music.duck(true);
+    src.start();
+  });
+}
+function stopTTS() { if (ttsSrc) { const s2 = ttsSrc; ttsSrc = null; try { s2.onended = null; s2.stop(); } catch (e) {} } }
+// 실제 음성 크기 (구글 음성 재생 중일 때만)
+function ttsLevel() {
+  if (!ttsSrc || !ttsAn) return -1;
+  ttsAn.getByteTimeDomainData(ttsData);
+  let sum = 0; for (let i = 0; i < ttsData.length; i++) { const v = (ttsData[i] - 128) / 128; sum += v * v; }
+  return Math.min(1, Math.sqrt(sum / ttsData.length) * 4.5);
+}
+function sysSay(text, my) {
   if (!synth) return Promise.resolve();
-  const my = ++speakSeq;
   return new Promise(res => {
     synth.cancel();
     const u = new SpeechSynthesisUtterance(speakable(text));
@@ -219,7 +268,25 @@ function say(text, opts = {}) {
     synth.speak(u);
   });
 }
-function hush() { speakSeq++; if (synth) synth.cancel(); Music.duck(false); if (state === 'speak') setState('idle'); }
+async function say(text, opts = {}) {
+  text = String(text || '').trim();
+  if (!text) return;
+  if (!opts.silentLog) log('jv', text);
+  const my = ++speakSeq;
+  stopTTS(); if (synth) synth.cancel();
+  if (S.ttsKey && S.ttsKey.trim() && audio()) {
+    try {
+      const buf = await gTTS(speakable(text));
+      if (my !== speakSeq) return;
+      return await playBuf(buf, my);
+    } catch (e) {
+      if (my !== speakSeq) return;
+      if (!ttsWarned) { ttsWarned = true; toast((e.message || '구글 음성 오류') + ' — 기본 목소리로 말합니다.', 6000); }
+    }
+  }
+  return sysSay(text, my);
+}
+function hush() { speakSeq++; stopTTS(); if (synth) synth.cancel(); Music.duck(false); if (state === 'speak') setState('idle'); }
 
 /* ───────────── 상태 ───────────── */
 let state = 'idle', lastAct = Date.now();
@@ -833,7 +900,8 @@ async function route(raw) {
     const want = /남자|남성|아저씨|굵은|낮은/.test(n) ? 'male' : /여자|여성|원래|기본/.test(n) ? 'female' : (S.gender === 'male' ? 'female' : 'male');
     S.gender = want; S.voice = ''; saveS(); loadVoices();
     const v = pickVoice();
-    if (want === 'male' && !(v && isMale(v))) return '이 iPad에는 한국어 남성 목소리가 없어서, 지금은 기본 목소리를 낮춰서 말하고 있습니다. 설정 앱의 손쉬운 사용, 읽기 및 말하기, 음성, 한국어에서 남성 목소리를 내려받으면 바로 바뀝니다.';
+    if (S.ttsKey) { S.ttsVoice = want === 'male' ? 'ko-KR-Chirp3-HD-Charon' : 'ko-KR-Chirp3-HD-Kore'; saveS(); return want === 'male' ? '남성 목소리로 바꿨습니다. 어떠십니까?' : '여성 목소리로 바꿨습니다.'; }
+    if (want === 'male' && !(v && isMale(v))) return '이 iPad에는 한국어 남성 목소리가 없습니다. 설정에서 구글 AI 목소리를 연결하시면 훨씬 자연스러운 남성 목소리로 말할 수 있습니다.';
     return want === 'male' ? '남성 목소리로 바꿨습니다. 어떠십니까?' : '여성 목소리로 바꿨습니다.';
   }
   // 화면
@@ -893,6 +961,7 @@ function renderStatus() {
     ['AI 코어', S.aiKey ? 'CLAUDE 연결' : '기본 모드'],
     ['위치', loc ? (loc.name || '확인됨') : '확인 중'],
     ['음성 인식', SR ? '사용 가능' : '입력창 사용'],
+    ['목소리', S.ttsKey ? 'GOOGLE AI' : '기기 음성'],
     ['화면 유지', wakeLock ? 'ON' : 'OFF'],
     ['음악', Music.on ? '재생 중' : '—'],
     ['기억', getMem().length + '개']
@@ -973,7 +1042,8 @@ function frame(ts) {
   const Rf = Math.max(80, Math.min(el.width, el.height) * 0.44), Ri = W > H ? Math.max(120, Math.min(H * 0.28, W / 2 - 330)) : W * 0.3;
   const R = Ri + (Rf - Ri) * mv;
   const target = state === 'speak' ? 0.45 + 0.55 * Math.abs(Math.sin(t * 9.3) * Math.sin(t * 4.1 + 1)) : state === 'listen' ? 0.3 + 0.3 * Math.abs(Math.sin(t * 6)) : state === 'think' ? 0.25 : 0.06;
-  level += (target - level) * 0.18;
+  const realLv = ttsLevel();
+  level += ((realLv >= 0 ? 0.08 + realLv * 0.92 : target) - level) * (realLv >= 0 ? 0.35 : 0.18);
   let lv = level;
   if (inIntro && iT < BOOM) lv = 0.1 + 0.9 * clamp01((iT - 3000) / (BOOM - 3000)) * (0.6 + 0.4 * Math.sin(t * 30));
 
@@ -1193,14 +1263,14 @@ function boot() {
 /* ───────────── 설정 대화상자 ───────────── */
 function openSettings() {
   const f = $('#setForm'); loadVoices();
-  for (const k of ['name', 'bday', 'voice', 'gender', 'pitch', 'rate', 'color', 'city', 'aiKey', 'aiModel']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
+  for (const k of ['name', 'bday', 'voice', 'gender', 'pitch', 'rate', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
   for (const k of ['idle', 'wake', 'hourly']) f.elements[k].checked = !!S[k];
   $('#setDlg').showModal();
 }
 $('#setDlg').addEventListener('close', () => {
   if ($('#setDlg').returnValue !== 'ok') { applyColor(S.color); return; }
   const f = $('#setForm'); const prevCity = S.city;
-  for (const k of ['name', 'bday', 'voice', 'gender', 'color', 'city', 'aiKey', 'aiModel']) S[k] = (f.elements[k].value || '').trim();
+  for (const k of ['name', 'bday', 'voice', 'gender', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice']) S[k] = (f.elements[k].value || '').trim();
   S.pitch = +f.elements.pitch.value || 0;
   S.rate = +f.elements.rate.value || 1;
   for (const k of ['idle', 'wake', 'hourly']) S[k] = f.elements[k].checked;
@@ -1208,16 +1278,17 @@ $('#setDlg').addEventListener('close', () => {
   applyColor(S.color); saveS();
   if (S.wake) wake(); else releaseWake();
   if (prevCity !== S.city) { loc = null; LS.set('loc', null); updateWx(true); }
-  aiHist = [];
+  aiHist = []; ttsWarned = false;
   renderStatus(); toast('설정을 저장했습니다.');
 });
 $('#previewBtn').addEventListener('click', () => {
-  const f = $('#setForm'), keep = { voice: S.voice, gender: S.gender, pitch: S.pitch, rate: S.rate };
+  const f = $('#setForm'), keep = { voice: S.voice, gender: S.gender, pitch: S.pitch, rate: S.rate, ttsKey: S.ttsKey, ttsVoice: S.ttsVoice };
+  S.ttsKey = f.elements.ttsKey.value.trim(); S.ttsVoice = f.elements.ttsVoice.value; ttsWarned = false;
   S.voice = f.elements.voice.value; S.gender = f.elements.gender.value; S.pitch = +f.elements.pitch.value || 0; S.rate = +f.elements.rate.value || 1;
   const v = pickVoice();
   say(`안녕하십니까, ${f.elements.name.value || S.name}. 자비스입니다. 모든 시스템이 정상입니다.`, { silentLog: true });
-  toast('미리 듣기: ' + (v ? v.name : '기본 목소리'));
-  Object.assign(S, keep);
+  toast('미리 듣기: ' + (S.ttsKey ? 'Google ' + S.ttsVoice.replace('ko-KR-', '') : (v ? v.name : '기본 목소리')));
+  setTimeout(() => Object.assign(S, keep), 50);
 });
 $('#setForm').elements.color.addEventListener('change', e => applyColor(e.target.value));
 $('#resetBtn').addEventListener('click', () => {
@@ -1266,6 +1337,7 @@ setInterval(() => {
 setInterval(() => updateWx(), 15 * 60000);
 
 /* ───────────── 시작 ───────────── */
+$('#ttsVoiceSel').innerHTML = GVOICES.map(([id, label]) => `<option value="${id}">${label} — ${id.replace('ko-KR-', '')}</option>`).join('');
 resize(); renderClock(); renderStatus(); renderPlates();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
