@@ -10,7 +10,7 @@ const pad = n => String(n).padStart(2, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ───────────── 설정 ───────────── */
-const DEF = { name: '주인님', bday: '', voice: '', rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5' };
+const DEF = { name: '주인님', bday: '', voice: '', gender: 'male', pitch: 0, rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5' };
 const S = Object.assign({}, DEF, LS.get('settings', {}));
 const saveS = () => LS.set('settings', S);
 const COLORS = {
@@ -171,13 +171,29 @@ function loadVoices() {
   if (!synth) return;
   voices = synth.getVoices().filter(v => /^ko/i.test(v.lang));
   const sel = $('#voiceSel'); if (!sel) return;
-  sel.innerHTML = '<option value="">자동 (한국어 기본)</option>' + voices.map(v => `<option value="${v.name}">${v.name}</option>`).join('');
-  sel.value = S.voice;
+  const cur = sel.value || S.voice;
+  sel.innerHTML = '<option value="">자동 (성별 설정에 맞춤)</option>' + voices.map(v => `<option value="${v.name}">${v.name}${isMale(v) ? ' · 남성' : ''}${/enhanced|premium|고품질|향상/i.test(v.name) ? ' · 고음질' : ''}</option>`).join('');
+  sel.value = voices.some(v => v.name === cur) ? cur : '';
+  const hint = $('#voiceHint');
+  if (hint) hint.textContent = voices.some(isMale) ? `남성 목소리 ${voices.filter(isMale).length}개 사용 가능` : '이 iPad에 한국어 남성 목소리가 없습니다. 아래 방법으로 내려받거나, 목소리 높낮이를 낮춰 보세요.';
 }
+// iOS 한국어 남성 음성 이름 (기기·버전에 따라 다름)
+const MALE_RE = /minsu|민수|jian|지안|taemin|태민|eddy|에디|grandpa|할아버지|reed|리드|rocko|로코|남성|남자/i;
+const isMale = v => MALE_RE.test(v.name);
+const QUALITY = v => (/premium|프리미엄/i.test(v.name) ? 2 : /enhanced|향상|고품질/i.test(v.name) ? 1 : 0);
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 function pickVoice() {
   if (!voices.length) loadVoices();
-  return voices.find(v => v.name === S.voice) || voices.find(v => /yuna|유나/i.test(v.name)) || voices[0] || null;
+  const chosen = voices.find(v => v.name === S.voice); if (chosen) return chosen;
+  const best = list => list.slice().sort((a, b) => QUALITY(b) - QUALITY(a))[0];
+  if (S.gender === 'male') { const m = best(voices.filter(isMale)); if (m) return m; }
+  return best(voices.filter(v => /yuna|유나/i.test(v.name))) || best(voices.filter(v => !isMale(v))) || voices[0] || null;
+}
+// 남성 목소리를 원하는데 기기에 없으면 높낮이를 낮춰서 보완
+function voicePitch(v) {
+  const base = 1 + (+S.pitch || 0);
+  const auto = S.gender === 'male' && !S.voice && !(v && isMale(v)) ? -0.25 : 0;
+  return Math.max(0.5, Math.min(1.6, base + auto));
 }
 function speakable(t) {
   return t.replace(/[*_#`>]/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1')
@@ -194,7 +210,7 @@ function say(text, opts = {}) {
     synth.cancel();
     const u = new SpeechSynthesisUtterance(speakable(text));
     u.lang = 'ko-KR'; const v = pickVoice(); if (v) u.voice = v;
-    u.rate = +S.rate || 1; u.pitch = 1;
+    u.rate = +S.rate || 1; u.pitch = voicePitch(v);
     let done = false;
     const fin = () => { if (done) return; done = true; clearTimeout(guard); if (my === speakSeq) { Music.duck(false); if (state === 'speak') setState('idle'); } res(); };
     u.onend = fin; u.onerror = fin;
@@ -812,6 +828,14 @@ async function route(raw) {
     return 'iPad의 전체 볼륨은 웹앱에서 바꿀 수 없습니다. 옆면의 볼륨 버튼을 눌러 주세요.';
   }
 
+  // 목소리
+  if (/목소리|음성/.test(n) && /(바꿔|변경|해줘|로)/.test(n) && !/인식/.test(n)) {
+    const want = /남자|남성|아저씨|굵은|낮은/.test(n) ? 'male' : /여자|여성|원래|기본/.test(n) ? 'female' : (S.gender === 'male' ? 'female' : 'male');
+    S.gender = want; S.voice = ''; saveS(); loadVoices();
+    const v = pickVoice();
+    if (want === 'male' && !(v && isMale(v))) return '이 iPad에는 한국어 남성 목소리가 없어서, 지금은 기본 목소리를 낮춰서 말하고 있습니다. 설정 앱의 손쉬운 사용, 읽기 및 말하기, 음성, 한국어에서 남성 목소리를 내려받으면 바로 바뀝니다.';
+    return want === 'male' ? '남성 목소리로 바꿨습니다. 어떠십니까?' : '여성 목소리로 바꿨습니다.';
+  }
   // 화면
   if (/인트로|부팅/.test(n)) { intro(); return ''; }
   if (/화면/.test(n) && /(켜둬|켜놔|켜\s*둬|유지|꺼지지)/.test(n)) { S.wake = true; saveS(); await wake(); return wakeLock ? '화면이 꺼지지 않도록 유지합니다.' : '이 기기에서는 화면 유지 기능을 쓸 수 없습니다. 설정 → 디스플레이 및 밝기 → 자동 잠금을 "안 함"으로 바꿔 주세요.'; }
@@ -1169,14 +1193,15 @@ function boot() {
 /* ───────────── 설정 대화상자 ───────────── */
 function openSettings() {
   const f = $('#setForm'); loadVoices();
-  for (const k of ['name', 'bday', 'voice', 'rate', 'color', 'city', 'aiKey', 'aiModel']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
+  for (const k of ['name', 'bday', 'voice', 'gender', 'pitch', 'rate', 'color', 'city', 'aiKey', 'aiModel']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
   for (const k of ['idle', 'wake', 'hourly']) f.elements[k].checked = !!S[k];
   $('#setDlg').showModal();
 }
 $('#setDlg').addEventListener('close', () => {
   if ($('#setDlg').returnValue !== 'ok') { applyColor(S.color); return; }
   const f = $('#setForm'); const prevCity = S.city;
-  for (const k of ['name', 'bday', 'voice', 'color', 'city', 'aiKey', 'aiModel']) S[k] = (f.elements[k].value || '').trim();
+  for (const k of ['name', 'bday', 'voice', 'gender', 'color', 'city', 'aiKey', 'aiModel']) S[k] = (f.elements[k].value || '').trim();
+  S.pitch = +f.elements.pitch.value || 0;
   S.rate = +f.elements.rate.value || 1;
   for (const k of ['idle', 'wake', 'hourly']) S[k] = f.elements[k].checked;
   if (!S.name) S.name = DEF.name;
@@ -1185,6 +1210,14 @@ $('#setDlg').addEventListener('close', () => {
   if (prevCity !== S.city) { loc = null; LS.set('loc', null); updateWx(true); }
   aiHist = [];
   renderStatus(); toast('설정을 저장했습니다.');
+});
+$('#previewBtn').addEventListener('click', () => {
+  const f = $('#setForm'), keep = { voice: S.voice, gender: S.gender, pitch: S.pitch, rate: S.rate };
+  S.voice = f.elements.voice.value; S.gender = f.elements.gender.value; S.pitch = +f.elements.pitch.value || 0; S.rate = +f.elements.rate.value || 1;
+  const v = pickVoice();
+  say(`안녕하십니까, ${f.elements.name.value || S.name}. 자비스입니다. 모든 시스템이 정상입니다.`, { silentLog: true });
+  toast('미리 듣기: ' + (v ? v.name : '기본 목소리'));
+  Object.assign(S, keep);
 });
 $('#setForm').elements.color.addEventListener('change', e => applyColor(e.target.value));
 $('#resetBtn').addEventListener('click', () => {

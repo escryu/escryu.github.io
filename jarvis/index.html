@@ -81,8 +81,17 @@
     <h2>설정</h2>
     <label>호칭 <input name="name" placeholder="주인님"></label>
     <label>생일 (월-일) <input name="bday" placeholder="03-05"></label>
+    <label>목소리 성별
+      <select name="gender"><option value="male">남성</option><option value="female">여성</option></select>
+    </label>
     <label>목소리 <select name="voice" id="voiceSel"></select></label>
+    <p class="note" id="voiceHint"></p>
+    <label>목소리 높낮이 (왼쪽일수록 낮고 굵게) <input name="pitch" type="range" min="-0.5" max="0.5" step="0.05"></label>
     <label>말하기 속도 <input name="rate" type="range" min="0.7" max="1.4" step="0.05"></label>
+    <button type="button" id="previewBtn" class="btn">▶ 목소리 미리 듣기</button>
+    <details class="note"><summary>남성 목소리 내려받는 방법</summary>
+      설정 앱 → 손쉬운 사용 → 읽기 및 말하기 → 음성 → 한국어 → 남성 목소리를 골라 내려받기(“고품질/향상됨”이 더 자연스럽습니다) → 자비스를 완전히 닫았다 다시 열기 → 여기 목소리 목록에서 선택. 목록에 이름 옆 “남성” 표시가 없어도 직접 골라 미리 들어 보세요.
+    </details>
     <label>테마 색
       <select name="color">
         <option value="cyan">시안 (기본)</option><option value="red">레드</option><option value="gold">골드</option>
@@ -129,6 +138,7 @@
       <div><b>지식</b> 블랙홀이 뭐야 · 세종대왕에 대해 알려줘 (위키백과)</div>
       <div><b>음악</b> 음악 틀어줘 · 음악 꺼 · 음악 크게 / 작게</div>
       <div><b>화면</b> 빨간색으로 바꿔 · 인트로 다시 · 화면 켜둬</div>
+      <div><b>목소리</b> 남자 목소리로 바꿔 · 여자 목소리로 바꿔 (설정에서 고르고 미리 듣기 가능)</div>
       <div><b>기타</b> 심심해 · 재미있는 이야기 해줘 · 나를 토니라고 불러 · 내 생일은 5월 29일이야 · 뭐 할 수 있어</div>
     </div>
     <h3>홈 화면에 추가</h3>
