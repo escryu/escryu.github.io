@@ -916,108 +916,251 @@ addEventListener('resize', resize);
 const easeOut = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
 function arc(r, a0, a1, w, col) { g.beginPath(); g.arc(0, 0, r, a0, a1); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
+// 인트로 타임라인 (ms) — 점화 순서: 0 코어, 1 내부 링, 2 삼각, 3 점선, 4 회전 호, 5 세그먼트, 6 외곽 눈금, 7 음성 막대
+const IGNITE = [900, 1250, 1550, 1850, 2150, 2450, 2750, 3050];
+const BOOM = 4700, INTRO_END = 6200;
+let spin = 0, lastTs = 0;
+const clamp01 = x => Math.min(1, Math.max(0, x));
 function frame(ts) {
   requestAnimationFrame(frame);
-  const t = ts / 1000;
+  const t = ts / 1000, dt = Math.min(0.05, (ts - lastTs) / 1000 || 0); lastTs = ts;
+  const iT = ts - introT, inIntro = iT >= 0 && iT < INTRO_END + 1500;
+  // 인트로 중에는 링이 빠르게 돌다가 서서히 안정
+  const boost = inIntro ? (iT < BOOM ? 1 + 5 * clamp01((iT - 900) / 3800) : 1 + 5 * Math.max(0, 1 - (iT - BOOM) / 1500)) : 1;
+  spin += dt * boost;
+  const A = i => inIntro ? easeOut((iT - IGNITE[i]) / 300) : 1;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.clearRect(0, 0, W, H);
-  if (bgCanvas) g.drawImage(bgCanvas, 0, 0, W, H);
+  const bgA = inIntro ? clamp01((iT - BOOM + 200) / 900) : 1;
+  if (bgCanvas && bgA > 0) { g.globalAlpha = bgA; g.drawImage(bgCanvas, 0, 0, W, H); g.globalAlpha = 1; }
   const C = ring ? WARN : RGB;
-  // 떠다니는 입자
-  g.fillStyle = rgba(C, 0.5);
-  for (const p of parts) { p.y -= p.v; if (p.y < -5) { p.y = H + 5; p.x = Math.random() * W; } g.globalAlpha = 0.25 + 0.35 * Math.sin(t + p.a * 6); g.fillRect(p.x, p.y, p.r, p.r); }
-  g.globalAlpha = 1;
-  // 스캔 라인
-  const sy = (t * 60) % (H + 200) - 100; const sg = g.createLinearGradient(0, sy - 60, 0, sy);
-  sg.addColorStop(0, rgba(C, 0)); sg.addColorStop(1, rgba(C, 0.045)); g.fillStyle = sg; g.fillRect(0, sy - 60, W, 60);
+  if (bgA > 0) {
+    g.fillStyle = rgba(C, 0.5);
+    for (const p of parts) { p.y -= p.v; if (p.y < -5) { p.y = H + 5; p.x = Math.random() * W; } g.globalAlpha = bgA * (0.25 + 0.35 * Math.sin(t + p.a * 6)); g.fillRect(p.x, p.y, p.r, p.r); }
+    g.globalAlpha = 1;
+    const sy = (t * 60) % (H + 200) - 100; const sg = g.createLinearGradient(0, sy - 60, 0, sy);
+    sg.addColorStop(0, rgba(C, 0)); sg.addColorStop(1, rgba(C, 0.045 * bgA)); g.fillStyle = sg; g.fillRect(0, sy - 60, W, 60);
+  }
 
+  // 인트로 중에는 화면 정중앙, 끝나면 코어 칸으로 이동
   const el = $('#core').getBoundingClientRect();
-  const cx = el.left + el.width / 2, cy = el.top + el.height / 2;
-  const k = easeOut((ts - introT) / 2600), R = Math.max(80, Math.min(el.width, el.height) * 0.44) * (0.6 + 0.4 * k);
-  // 음성 레벨 (말하기/듣기 시뮬레이션)
+  const mv = inIntro ? easeOut((iT - BOOM - 300) / 1100) : 1;
+  const cx = W / 2 + (el.left + el.width / 2 - W / 2) * mv, cy = H / 2 + (el.top + el.height / 2 - H / 2) * mv;
+  const Rf = Math.max(80, Math.min(el.width, el.height) * 0.44), Ri = W > H ? Math.max(120, Math.min(H * 0.28, W / 2 - 330)) : W * 0.3;
+  const R = Ri + (Rf - Ri) * mv;
   const target = state === 'speak' ? 0.45 + 0.55 * Math.abs(Math.sin(t * 9.3) * Math.sin(t * 4.1 + 1)) : state === 'listen' ? 0.3 + 0.3 * Math.abs(Math.sin(t * 6)) : state === 'think' ? 0.25 : 0.06;
   level += (target - level) * 0.18;
+  let lv = level;
+  if (inIntro && iT < BOOM) lv = 0.1 + 0.9 * clamp01((iT - 3000) / (BOOM - 3000)) * (0.6 + 0.4 * Math.sin(t * 30));
 
-  g.save(); g.translate(cx, cy); g.globalAlpha = k; g.globalCompositeOperation = 'lighter';
+  g.save(); g.translate(cx, cy); g.globalCompositeOperation = 'lighter';
+  // 전원 투입 전 깜빡이는 점
+  if (inIntro && iT < IGNITE[0] + 300) {
+    const f = iT < 0 ? 0 : (Math.random() < 0.5 ? 1 : 0.3) * clamp01(iT / 600);
+    g.fillStyle = rgba(C, f); g.beginPath(); g.arc(0, 0, 3 + 4 * f, 0, Math.PI * 2); g.fill();
+  }
   // 광륜
+  g.globalAlpha = A(0);
   const glow = g.createRadialGradient(0, 0, R * 0.1, 0, 0, R * 1.25);
-  glow.addColorStop(0, rgba(C, 0.22 + level * 0.25)); glow.addColorStop(0.45, rgba(C, 0.06)); glow.addColorStop(1, rgba(C, 0));
+  glow.addColorStop(0, rgba(C, 0.22 + lv * 0.25)); glow.addColorStop(0.45, rgba(C, 0.06)); glow.addColorStop(1, rgba(C, 0));
   g.fillStyle = glow; g.beginPath(); g.arc(0, 0, R * 1.25, 0, Math.PI * 2); g.fill();
-  // 외곽 눈금
-  g.save(); g.rotate(t * 0.05);
-  for (let i = 0; i < 120; i++) { const a = i / 120 * Math.PI * 2, L = i % 10 === 0 ? 10 : i % 5 === 0 ? 6 : 3; g.strokeStyle = rgba(C, i % 10 === 0 ? 0.8 : 0.35); g.lineWidth = 1; g.beginPath(); g.moveTo(Math.cos(a) * R, Math.sin(a) * R); g.lineTo(Math.cos(a) * (R - L), Math.sin(a) * (R - L)); g.stroke(); }
+  // 외곽 눈금 — 점화 시 시계 방향으로 그려짐
+  g.globalAlpha = 1;
+  const tk = A(6);
+  if (tk > 0) {
+    g.save(); g.rotate(spin * 0.05);
+    const nT = Math.floor(120 * tk);
+    for (let i = 0; i < nT; i++) { const a = i / 120 * Math.PI * 2, L = i % 10 === 0 ? 10 : i % 5 === 0 ? 6 : 3; g.strokeStyle = rgba(C, i % 10 === 0 ? 0.8 : 0.35); g.lineWidth = 1; g.beginPath(); g.moveTo(Math.cos(a) * R, Math.sin(a) * R); g.lineTo(Math.cos(a) * (R - L), Math.sin(a) * (R - L)); g.stroke(); }
+    g.restore();
+    arc(R * 1.04, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * tk, 1, rgba(C, 0.25));
+  }
+  // 세그먼트 링
+  g.globalAlpha = A(5);
+  g.save(); g.rotate(spin * 0.22);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; arc(R * 0.88, a, a + Math.PI / 4.2 * A(5), 7, rgba(C, 0.55)); }
   g.restore();
-  arc(R * 1.04, 0, Math.PI * 2, 1, rgba(C, 0.25));
-  // 두꺼운 세그먼트 링
-  g.save(); g.rotate(t * 0.22);
-  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; arc(R * 0.88, a, a + Math.PI / 4.2, 7, rgba(C, 0.55)); }
+  g.globalAlpha = A(4);
+  g.save(); g.rotate(-spin * 0.35);
+  for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; arc(R * 0.79, a, a + Math.PI / 2.4 * A(4), 2, rgba(C, 0.8)); }
   g.restore();
-  g.save(); g.rotate(-t * 0.35);
-  for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; arc(R * 0.79, a, a + Math.PI / 2.4, 2, rgba(C, 0.8)); }
-  g.restore();
-  // 점선 링
-  g.save(); g.rotate(t * 0.6); g.setLineDash([2, 7]); arc(R * 0.72, 0, Math.PI * 2, 2, rgba(C, 0.6)); g.setLineDash([]); g.restore();
-  // 처리 중 회전 호
+  g.globalAlpha = A(3);
+  g.save(); g.rotate(spin * 0.6); g.setLineDash([2, 7]); arc(R * 0.72, 0, Math.PI * 2, 2, rgba(C, 0.6)); g.setLineDash([]); g.restore();
+  g.globalAlpha = 1;
   if (state === 'think') { g.save(); g.rotate(t * 5); arc(R * 0.95, 0, Math.PI * 0.6, 3, rgba(C, 0.95)); g.rotate(Math.PI); arc(R * 0.95, 0, Math.PI * 0.6, 3, rgba(C, 0.95)); g.restore(); }
+  // 인트로 충전 게이지
+  if (inIntro && iT > 1500 && iT < BOOM + 200) {
+    const p = clamp01((iT - 1500) / (BOOM - 1700));
+    arc(R * 1.12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p, 3, rgba(C, 0.9));
+    arc(R * 1.12, 0, Math.PI * 2, 1, rgba(C, 0.15));
+  }
   // 음성 막대
+  g.globalAlpha = A(7);
   const bars = 72, br = R * 0.58;
   for (let i = 0; i < bars; i++) {
     const a = i / bars * Math.PI * 2;
-    const amp = (0.25 + 0.75 * Math.abs(Math.sin(i * 1.7 + t * 7) * Math.cos(i * 0.6 - t * 3))) * level;
+    const amp = (0.25 + 0.75 * Math.abs(Math.sin(i * 1.7 + t * 7) * Math.cos(i * 0.6 - t * 3))) * lv;
     const L = 3 + amp * R * 0.22;
     g.strokeStyle = rgba(C, 0.35 + amp); g.lineWidth = 2;
     g.beginPath(); g.moveTo(Math.cos(a) * br, Math.sin(a) * br); g.lineTo(Math.cos(a) * (br + L), Math.sin(a) * (br + L)); g.stroke();
   }
-  // 듣기 파문
+  g.globalAlpha = 1;
   if (state === 'listen') for (let i = 0; i < 3; i++) { const p = (t * 0.8 + i / 3) % 1; arc(R * (0.6 + p * 0.6), 0, Math.PI * 2, 2, rgba(C, (1 - p) * 0.6)); }
   // 코어
-  const cr = R * (0.42 + level * 0.06);
+  g.globalAlpha = A(0);
+  const cr = R * (0.42 + lv * 0.06);
   const cg = g.createRadialGradient(0, 0, 0, 0, 0, cr);
   cg.addColorStop(0, 'rgba(255,255,255,0.95)'); cg.addColorStop(0.25, rgba(C, 0.85)); cg.addColorStop(0.7, rgba(C, 0.18)); cg.addColorStop(1, rgba(C, 0));
   g.fillStyle = cg; g.beginPath(); g.arc(0, 0, cr, 0, Math.PI * 2); g.fill();
-  arc(R * 0.44, 0, Math.PI * 2, 1.5, rgba(C, 0.9));
-  // 삼각 리액터
-  g.save(); g.rotate(-t * 0.15);
+  g.globalAlpha = A(1); arc(R * 0.44, 0, Math.PI * 2 * A(1), 1.5, rgba(C, 0.9));
+  g.globalAlpha = A(2);
+  g.save(); g.rotate(-spin * 0.15);
   g.strokeStyle = rgba(C, 0.7); g.lineWidth = 2; g.beginPath();
   for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2 - Math.PI / 2; g.lineTo(Math.cos(a) * R * 0.3, Math.sin(a) * R * 0.3); } g.closePath(); g.stroke();
   g.restore();
+  // 충격파
+  if (inIntro && iT > BOOM) {
+    const p = clamp01((iT - BOOM) / 1300);
+    g.globalAlpha = 1;
+    arc(R * (0.5 + p * 3.2), 0, Math.PI * 2, 6 * (1 - p) + 1, rgba(C, (1 - p) * 0.9));
+    arc(R * (0.4 + p * 2.2), 0, Math.PI * 2, 2, rgba([255, 255, 255], (1 - p) * 0.6));
+  }
   g.globalCompositeOperation = 'source-over';
   // 중앙 글자
-  g.fillStyle = 'rgba(2,12,20,0.55)'; g.beginPath(); g.arc(0, 0, R * 0.2, 0, Math.PI * 2); g.fill();
-  g.fillStyle = rgba(C, 1); g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = `300 ${Math.round(R * 0.085)}px -apple-system, sans-serif`;
-  g.fillText('J.A.R.V.I.S', 0, -R * 0.035);
-  g.font = `500 ${Math.round(R * 0.05)}px -apple-system, sans-serif`; g.fillStyle = rgba(C, 0.7);
-  g.fillText(ring ? 'TAP TO STOP' : ({ idle: 'TAP TO TALK', listen: 'LISTENING', think: 'PROCESSING', speak: 'SPEAKING' })[state], 0, R * 0.06);
+  g.globalAlpha = inIntro ? clamp01((iT - BOOM) / 500) : 1;
+  if (g.globalAlpha > 0) {
+    g.fillStyle = 'rgba(2,12,20,0.55)'; g.beginPath(); g.arc(0, 0, R * 0.2, 0, Math.PI * 2); g.fill();
+    g.fillStyle = rgba(C, 1); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `300 ${Math.round(R * 0.085)}px -apple-system, sans-serif`;
+    g.fillText('J.A.R.V.I.S', 0, -R * 0.035);
+    g.font = `500 ${Math.round(R * 0.05)}px -apple-system, sans-serif`; g.fillStyle = rgba(C, 0.7);
+    g.fillText(ring ? 'TAP TO STOP' : ({ idle: 'TAP TO TALK', listen: 'LISTENING', think: 'PROCESSING', speak: 'SPEAKING' })[state], 0, R * 0.06);
+  }
+  g.globalAlpha = 1;
   g.restore();
 }
 
-/* ───────────── 인트로 ───────────── */
-async function intro() {
-  introT = performance.now();
-  log('sys', 'SYSTEM BOOT · ALL MODULES ONLINE');
-  await sleep(1400);
-  const parts2 = [greeting()];
-  if (isBday()) { parts2.push('그리고 생일 축하드립니다! 멋진 하루 보내세요.'); bdaySong(); }
-  const j = await Promise.race([updateWx(), sleep(3500).then(() => null)]);
-  if (j) {
-    const c = j.current;
-    parts2.push(`현재 ${j.place ? j.place + '은 ' : ''}${WMO[c.weather_code] || ''}, ${Math.round(c.temperature_2m)}도입니다.`);
+/* ───────────── 시네마틱 인트로 ───────────── */
+let introBus = null, introTimers = [], introOn = false;
+function iAt(ms, fn) { introTimers.push(setTimeout(fn, ms)); }
+function introSounds() {
+  const a = audio(); if (!a) return;
+  introBus = a.createGain(); introBus.gain.value = 0.9; introBus.connect(master);
+  const T = a.currentTime + 0.05, bus = introBus;
+  const nb = (() => { const b = a.createBuffer(1, a.sampleRate * 2, a.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; })();
+  // 1) 전원 투입: 낮게 깔리며 올라가는 웅웅 소리
+  { const o = a.createOscillator(), o2 = a.createOscillator(), f = a.createBiquadFilter(), gg = a.createGain();
+    o.type = 'sawtooth'; o2.type = 'sine'; o.frequency.setValueAtTime(38, T); o.frequency.exponentialRampToValueAtTime(110, T + 4.5); o2.frequency.setValueAtTime(55, T);
+    f.type = 'lowpass'; f.frequency.setValueAtTime(120, T); f.frequency.exponentialRampToValueAtTime(1800, T + 4.6);
+    gg.gain.setValueAtTime(0, T); gg.gain.linearRampToValueAtTime(0.16, T + 0.8); gg.gain.linearRampToValueAtTime(0.28, T + 4.6); gg.gain.exponentialRampToValueAtTime(0.001, T + 4.85);
+    o.connect(f); o2.connect(f); f.connect(gg); gg.connect(bus); o.start(T); o2.start(T); o.stop(T + 5); o2.stop(T + 5); }
+  // 2) 링 점화 — 하나씩 올라가는 음
+  const notes = [57, 60, 64, 67, 69, 72, 76, 79];
+  IGNITE.forEach((ms, i) => {
+    const t0 = T + ms / 1000, fr = 440 * Math.pow(2, (notes[i] - 69) / 12);
+    tone(fr, t0, 0.5, 0.13, 'triangle', bus); tone(fr * 2, t0, 0.18, 0.05, 'sine', bus);
+    const s = a.createBufferSource(), hp = a.createBiquadFilter(), gg = a.createGain();
+    s.buffer = nb; hp.type = 'highpass'; hp.frequency.value = 3000; gg.gain.setValueAtTime(0.12, t0); gg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.08);
+    s.connect(hp); hp.connect(gg); gg.connect(bus); s.start(t0, Math.random()); s.stop(t0 + 0.1);
+  });
+  // 3) 상승음: 노이즈 스윕
+  { const s = a.createBufferSource(), bp = a.createBiquadFilter(), gg = a.createGain(), t0 = T + 2.9, t1 = T + BOOM / 1000;
+    s.buffer = nb; s.loop = true; bp.type = 'bandpass'; bp.Q.value = 2; bp.frequency.setValueAtTime(300, t0); bp.frequency.exponentialRampToValueAtTime(7000, t1);
+    gg.gain.setValueAtTime(0, t0); gg.gain.linearRampToValueAtTime(0.32, t1 - 0.05); gg.gain.linearRampToValueAtTime(0, t1);
+    s.connect(bp); bp.connect(gg); gg.connect(bus); s.start(t0); s.stop(t1 + 0.05); }
+  // 4) 폭발: 저음 붐 + 화음
+  { const t0 = T + BOOM / 1000;
+    const o = a.createOscillator(), gg = a.createGain();
+    o.frequency.setValueAtTime(110, t0); o.frequency.exponentialRampToValueAtTime(28, t0 + 0.9);
+    gg.gain.setValueAtTime(0.9, t0); gg.gain.exponentialRampToValueAtTime(0.001, t0 + 1.4);
+    o.connect(gg); gg.connect(bus); o.start(t0); o.stop(t0 + 1.5);
+    const s = a.createBufferSource(), lp = a.createBiquadFilter(), g2 = a.createGain();
+    s.buffer = nb; lp.type = 'lowpass'; lp.frequency.setValueAtTime(5000, t0); lp.frequency.exponentialRampToValueAtTime(200, t0 + 1.2);
+    g2.gain.setValueAtTime(0.4, t0); g2.gain.exponentialRampToValueAtTime(0.001, t0 + 1.4);
+    s.connect(lp); lp.connect(g2); g2.connect(bus); s.start(t0); s.stop(t0 + 1.5);
+    const pad = a.createGain(), plp = a.createBiquadFilter();
+    plp.type = 'lowpass'; plp.frequency.value = 2200; pad.gain.setValueAtTime(0, t0); pad.gain.linearRampToValueAtTime(0.12, t0 + 0.15); pad.gain.exponentialRampToValueAtTime(0.001, t0 + 3.2);
+    plp.connect(pad); pad.connect(bus);
+    [45, 57, 64, 69, 71, 76].forEach(n => [-6, 6].forEach(dt => { const x = a.createOscillator(); x.type = 'sawtooth'; x.frequency.value = 440 * Math.pow(2, (n - 69) / 12); x.detune.value = dt; x.connect(plp); x.start(t0); x.stop(t0 + 3.3); }));
   }
+  // 5) 온라인 차임
+  [[81, 0], [88, 0.12], [93, 0.24]].forEach(([n, d]) => tone(440 * Math.pow(2, (n - 69) / 12), T + (BOOM + 600) / 1000 + d, 0.6, 0.1, 'sine', bus));
+}
+function introText() {
+  const L = $('#iLeft'), Rt = $('#iRight'), pct = $('#iPct');
+  L.textContent = ''; Rt.textContent = ''; pct.textContent = '';
+  const lines = [
+    'INITIALIZING CORE REACTOR',
+    'POWER CELLS ........... 100%',
+    'NEURAL NETWORK ........ SYNCED',
+    'VOICE MATRIX .......... ' + (SR ? 'ONLINE' : 'TEXT MODE'),
+    'SPEECH SYNTHESIS ...... ' + (synth ? 'ONLINE' : 'OFFLINE'),
+    'ENVIRONMENT LINK ...... ESTABLISHED',
+    'MEMORY BANK ........... ' + getMem().length + ' ENTRIES',
+    'ALARM SCHEDULER ....... ' + alarms.length + ' ACTIVE',
+    'AI CORE ............... ' + (S.aiKey ? 'CLAUDE LINKED' : 'LOCAL'),
+    'SECURITY PROTOCOLS .... ENGAGED'
+  ];
+  lines.forEach((l, i) => iAt(1300 + i * 300, () => {
+    L.textContent += l + '\n';
+    if (AC) tone(1900, AC.currentTime, 0.025, 0.035, 'square', introBus || master);
+  }));
+  const hex = () => Array.from({ length: 4 }, () => Math.floor(Math.random() * 65536).toString(16).toUpperCase().padStart(4, '0')).join(' ');
+  for (let i = 0; i < 26; i++) iAt(1200 + i * 130, () => {
+    const rows = Rt.textContent.split('\n').filter(Boolean); rows.push(hex()); Rt.textContent = rows.slice(-12).join('\n') + '\n';
+  });
+  const t0 = performance.now();
+  const tickPct = () => {
+    if (!introOn) return;
+    const e = performance.now() - t0;
+    if (e < 1500) { pct.textContent = ''; } else if (e < BOOM) { pct.textContent = 'SYSTEM INITIALIZING  ' + Math.floor(clamp01((e - 1500) / (BOOM - 1700)) * 100) + '%'; }
+    else { pct.textContent = ''; return; }
+    requestAnimationFrame(tickPct);
+  };
+  requestAnimationFrame(tickPct);
+}
+function finishIntro(skipped) {
+  if (!introOn) return;
+  introOn = false;
+  introTimers.forEach(clearTimeout); introTimers = [];
+  const fx = $('#introFx'); fx.classList.remove('on', 'flash', 'title');
+  $('#hud').classList.remove('off');
+  if (skipped) {
+    introT = performance.now() - INTRO_END - 2000;
+    if (introBus && AC) { introBus.gain.setTargetAtTime(0, AC.currentTime, 0.08); }
+  }
+  introGreeting();
+}
+async function introGreeting() {
+  const parts2 = ['자비스 온라인.', greeting()];
+  if (isBday()) { parts2.push('그리고 생일 축하드립니다! 멋진 하루 보내세요.'); bdaySong(); }
+  const j = await Promise.race([updateWx(), sleep(2500).then(() => null)]);
+  if (j) parts2.push(`현재 ${j.place ? j.place + '은 ' : ''}${WMO[j.current.weather_code] || ''}, ${Math.round(j.current.temperature_2m)}도입니다.`);
   const up = alarms.filter(a => a.at - Date.now() < 18 * 3600000).sort((a, b) => a.at - b.at)[0];
   if (up) parts2.push(`${alarmText(up)} 알람이 있습니다.`);
   parts2.push('무엇을 도와드릴까요?');
+  log('sys', 'SYSTEM BOOT · ALL MODULES ONLINE');
   say(parts2.join(' '));
 }
-async function boot() {
+function intro() {
+  if (introOn) finishIntro(true);
+  hush(); audio();
+  introOn = true;
+  updateWx(); // 인사 때 쓸 날씨를 미리 받아 둠
+  const fx = $('#introFx');
+  $('#hud').classList.add('off');
+  fx.classList.remove('flash', 'title'); fx.classList.add('on');
+  introT = performance.now() + 60;
+  introSounds();
+  introText();
+  iAt(BOOM - 80, () => { fx.classList.add('flash'); $('#iLeft').textContent = ''; $('#iRight').textContent = ''; });
+  iAt(BOOM + 250, () => fx.classList.add('title'));
+  iAt(BOOM + 1300, () => $('#hud').classList.remove('off'));
+  iAt(INTRO_END, () => finishIntro(false));
+}
+function boot() {
   // iOS: 탭 제스처 안에서 오디오와 음성 합성을 깨운다
   audio();
   if (synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ko-KR'; synth.speak(u); }
-  const bl = $('#bootLog');
-  const lines = ['> CORE REACTOR ........ OK', '> VOICE INTERFACE ..... ' + (SR ? 'OK' : 'TEXT MODE'), '> ENVIRONMENT LINK .... OK', '> MEMORY BANK ......... ' + getMem().length + ' ENTRIES', '> J.A.R.V.I.S ONLINE'];
-  $('#bootBtn').style.display = 'none';
-  for (const l of lines) { bl.textContent += l + '\n'; bl.style.whiteSpace = 'pre'; tone(1400, audio() ? AC.currentTime : 0, 0.04, 0.05); await sleep(170); }
-  await sleep(250);
   $('#boot').classList.add('hide');
   wake();
   intro();
@@ -1052,7 +1195,8 @@ $('#resetBtn').addEventListener('click', () => {
 
 /* ───────────── 이벤트 ───────────── */
 $('#bootBtn').addEventListener('click', boot);
-$('#core').addEventListener('click', listen);
+$('#core').addEventListener('click', () => introOn ? finishIntro(true) : listen());
+$('#introFx').addEventListener('click', () => finishIntro(true));
 $('#micBtn').addEventListener('click', listen);
 $('#bar').addEventListener('submit', e => {
   e.preventDefault(); audio();
@@ -1065,6 +1209,7 @@ addEventListener('keydown', e => {
   if (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if ($('#setDlg').open || $('#helpDlg').open) return;
   if (!$('#boot').classList.contains('hide')) { if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); boot(); } return; }
+  if (introOn) { e.preventDefault(); finishIntro(true); return; }
   if (e.code === 'Space' || e.key === '`') { e.preventDefault(); listen(); }
   else if (e.key === 'Escape') { ringStop(); hush(); if (state === 'listen' && rec) try { rec.abort(); } catch (x) {} }
   else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { $('#input').focus(); }
@@ -1081,7 +1226,7 @@ setInterval(() => {
   const d = new Date();
   if (S.hourly && d.getHours() !== lastHour && d.getMinutes() === 0 && state === 'idle' && !ring) say(`${ampm(d.getHours(), 0)}입니다.`);
   lastHour = d.getHours();
-  if (S.idle && state === 'idle' && !ring && document.visibilityState === 'visible' && Date.now() - lastIdle > 10 * 60000 && Date.now() - lastAct > 2 * 60000) {
+  if (S.idle && !introOn && state === 'idle' && !ring && document.visibilityState === 'visible' && Date.now() - lastIdle > 10 * 60000 && Date.now() - lastAct > 2 * 60000) {
     lastIdle = Date.now(); say(fact());
   }
 }, 250);
