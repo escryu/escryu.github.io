@@ -100,6 +100,9 @@
         <option value="pink">핑크</option><option value="white">화이트</option>
       </select>
     </label>
+    <label>노래 찾을 기본 앱
+      <select name="musicSvc"><option value="youtube">유튜브</option><option value="melon">멜론</option><option value="apple">애플 뮤직</option><option value="spotify">스포티파이</option></select>
+    </label>
     <label>날씨 도시 고정 (비우면 현재 위치) <input name="city" placeholder="예: 부산"></label>
     <label class="chk"><input type="checkbox" name="idle"> 10분마다 재미있는 이야기</label>
     <label class="chk"><input type="checkbox" name="wake"> 화면 꺼지지 않게 (거치 모드)</label>
@@ -145,12 +148,14 @@
       <div><b>시간·날짜</b> 몇 시야 · 오늘 며칠이야 · 무슨 요일이야</div>
       <div><b>날씨</b> 날씨 어때 · 내일 날씨 · 부산 날씨</div>
       <div><b>알람</b> 오후 3시 25분에 알람 · 내일 아침 7시 반에 깨워줘 · 매일 6시 알람 · 알람 목록 · 7시 알람 취소</div>
-      <div><b>타이머</b> 5분 타이머 · 1시간 30분 뒤에 알려줘 · 타이머 얼마 남았어 · 타이머 취소</div>
-      <div><b>스톱워치</b> 측정 시작 · 정지 · 계속 · 초기화</div>
+      <div><b>타이머</b> 5분 타이머 · 10분만 재줘 · 3분 세줘 · 1시간 30분 뒤에 알려줘 · 라면 타이머 · 얼마나 남았어 · 타이머 취소</div>
+      <div><b>스톱워치</b> 시간 재줘 · 스톱워치 시작 · 멈춰 · 계속 · 몇 초 지났어 · 초기화</div>
+      <div><b>대화</b> 다시 말해줘 · (방금 맞춘 것) 취소 · “타이머 맞춰줘” → “몇 분으로 맞출까요?” → “5분”</div>
       <div><b>계산</b> 128 곱하기 7 · 삼십오 더하기 칠 · (3+4)*2</div>
       <div><b>기억</b> 차 키는 현관 서랍에 있다고 기억해 · 차 키 어디 있어 · 뭐 기억해 · 차 키 잊어버려</div>
       <div><b>지식</b> 블랙홀이 뭐야 · 세종대왕에 대해 알려줘 (위키백과)</div>
-      <div><b>음악</b> 음악 틀어줘 · 음악 꺼 · 음악 크게 / 작게</div>
+      <div><b>노래·영상</b> 아이유 노래 틀어줘 · 멜론에서 뉴진스 틀어줘 · 유튜브에서 고양이 영상 보여줘 → 화면에 뜨는 ▶ 버튼을 누르면 앱에서 열림 · 기본 앱은 설정에서 (또는 “멜론을 기본으로 해줘”)</div>
+      <div><b>배경음악</b> 음악 틀어줘 · 음악 꺼 · 음악 크게 / 작게 (자비스 자체 음악)</div>
       <div><b>화면</b> 빨간색으로 바꿔 · 인트로 다시 · 화면 켜둬</div>
       <div><b>목소리</b> 남자 목소리로 바꿔 · 여자 목소리로 바꿔 (설정에서 고르고 미리 듣기 가능)</div>
       <div><b>기타</b> 심심해 · 재미있는 이야기 해줘 · 나를 토니라고 불러 · 내 생일은 5월 29일이야 · 뭐 할 수 있어</div>

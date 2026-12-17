@@ -147,3 +147,6 @@ html,body{margin:0;height:100%;background:var(--bg);color:#d8f6ff;overflow:hidde
 #introFx.flash #iFlash{animation:flash .9s ease-out forwards}
 @keyframes flash{0%{opacity:0}8%{opacity:1}100%{opacity:0}}
 #iSkip{position:absolute;right:calc(18px + var(--safe-r));bottom:calc(14px + var(--safe-b));font-size:11px;color:rgba(var(--c),.35);font-family:-apple-system,sans-serif;letter-spacing:.1em}
+.mediaBtn{align-self:flex-start;display:inline-block;padding:9px 16px;border:1px solid var(--cc);border-radius:20px;color:#fff;background:rgba(var(--c),.22);
+  text-decoration:none;font-size:14px;box-shadow:0 0 12px rgba(var(--c),.35);animation:pulse 1.6s ease-in-out 3}
+.mediaBtn:active{background:rgba(var(--c),.45)}

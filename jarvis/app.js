@@ -10,7 +10,7 @@ const pad = n => String(n).padStart(2, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ───────────── 설정 ───────────── */
-const DEF = { name: '주인님', bday: '', voice: '', gender: 'male', pitch: 0, rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5', ttsKey: '', ttsVoice: 'ko-KR-Chirp3-HD-Charon' };
+const DEF = { name: '주인님', bday: '', voice: '', gender: 'male', pitch: 0, rate: 1.0, color: 'cyan', city: '', idle: true, wake: true, hourly: false, aiKey: '', aiModel: 'claude-opus-5-5', ttsKey: '', ttsVoice: 'ko-KR-Chirp3-HD-Charon', musicSvc: 'youtube' };
 const S = Object.assign({}, DEF, LS.get('settings', {}));
 const saveS = () => LS.set('settings', S);
 const COLORS = {
@@ -34,6 +34,11 @@ function log(cls, text) {
   logEl.appendChild(d);
   while (logEl.children.length > 40) logEl.removeChild(logEl.firstChild);
   logEl.scrollTop = logEl.scrollHeight;
+}
+function logLink(url, label) {
+  const a = document.createElement('a');
+  a.className = 'mediaBtn'; a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = label;
+  logEl.appendChild(a); logEl.scrollTop = logEl.scrollHeight;
 }
 let toastT = 0;
 function toast(msg, ms = 3200) {
@@ -697,7 +702,47 @@ function bdaySong() {
 
 /* ───────────── 명령 처리 ───────────── */
 const CAPS = '시간과 날짜, 날씨, 알람, 타이머, 스톱워치, 계산, 기억하기, 위키백과 검색, 음악 재생, 화면 색 바꾸기, 재미있는 이야기를 할 수 있습니다.';
-let lastFact = -1;
+let lastFact = -1, lastReply = '', pending = null, lastMade = null;
+const ask = (kind, msg) => { pending = { kind, until: Date.now() + 45000 }; return msg; };
+
+/* 음악 서비스 (버튼을 눌러 앱/사이트에서 열기 — iPad는 웹앱이 다른 앱을 직접 조작할 수 없음) */
+const SVC = {
+  youtube: { name: '유튜브', re: /유튜브|유투브|youtube/i, url: q => q ? 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q) : 'https://www.youtube.com/' },
+  melon: { name: '멜론', re: /멜론|melon/i, url: q => q ? 'https://www.melon.com/search/total/index.htm?q=' + encodeURIComponent(q) : 'https://www.melon.com/' },
+  apple: { name: '애플 뮤직', re: /애플\s*뮤직|apple\s*music|애플뮤직/i, url: q => q ? 'https://music.apple.com/kr/search?term=' + encodeURIComponent(q) : 'https://music.apple.com/kr/' },
+  spotify: { name: '스포티파이', re: /스포티파이|spotify/i, url: q => q ? 'https://open.spotify.com/search/' + encodeURIComponent(q) : 'https://open.spotify.com/' }
+};
+const PLAY_RE = /(틀어|재생|들려|플레이|듣고\s*싶|보여\s*줘|보고\s*싶|찾아\s*줘|검색|켜\s*줘|켜줘)/;
+const MEDIA_RE = /(노래|음악|곡|앨범|뮤비|뮤직\s*비디오|영상|플레이리스트|플리|유튜브|유투브|멜론|애플\s*뮤직|스포티파이)/;
+function mediaQuery(s0) {
+  let q = s0;
+  for (const k in SVC) q = q.replace(new RegExp('(' + SVC[k].re.source + ')\\s*(에서|으로|로|에)?', 'i'), ' ');
+  q = q.replace(/(에서|으로|로)?\s*(좀\s*)?(틀어\s*줘|틀어\s*주세요|틀어\s*봐|틀어|재생해\s*줘|재생해|재생|들려\s*줘|들려\s*주세요|들려|플레이해\s*줘|플레이|듣고\s*싶어|듣고\s*싶다|보여\s*줘|보고\s*싶어|찾아\s*줘|검색해\s*줘|검색|켜\s*줘|켜줘)\s*[.!?]*$/, '')
+    .replace(/(의\s*)?(노래|음악|곡)(들)?(\s*좀)?\s*$/, '').replace(/^(좀|그|아무)\s*/, '').replace(/\s*(좀|에서)$/, '').trim();
+  return q;
+}
+function mediaReply(s0) {
+  let svc = Object.keys(SVC).find(k => SVC[k].re.test(s0)) || S.musicSvc || 'youtube';
+  const q = mediaQuery(s0);
+  const sv = SVC[svc];
+  logLink(sv.url(q), `▶ ${sv.name}에서 ${q ? '“' + q + '”' : ''} 열기`);
+  setSrc('MEDIA : ' + sv.name.toUpperCase());
+  return q ? `${sv.name}에서 ${q}${hasBatchim(q.slice(-1)) ? '을' : '를'} 찾았습니다. 화면의 재생 버튼을 눌러 주세요.` : `${sv.name}${hasBatchim(sv.name.slice(-1)) ? '을' : '를'} 열 준비가 됐습니다. 화면의 버튼을 눌러 주세요.`;
+}
+
+/* 같은 뜻의 여러 표현을 기본 명령으로 바꾸기 */
+function canon(s) {
+  s = s.replace(/스탑\s*워치|스톱\s*워치|스탑워치|초시계/g, '스톱워치').replace(/타이마|타이밍\s*맞춰/g, '타이머').replace(/알라무|알럼/g, '알람');
+  const n = s.replace(/\s+/g, '');
+  const dur = parseDur(s) > 0, clock = /\d+\s*시(?!간)|\d{1,2}\s*:\s*\d{2}/.test(s);
+  if (/알림/.test(s) && !/타이머/.test(s) && (clock || /(맞춰|설정|해\s*줘|취소|목록|꺼|지워)/.test(s))) s = s.replace(/알림/g, '알람');
+  if (clock && !/타이머|알람/.test(s) && /(알려|깨워|일어나|불러|말해|챙겨)/.test(n)) s += ' 알람';
+  if (!clock && !/알람|타이머|스톱워치/.test(s) && /(일찍|아침에|내일)\s*(좀\s*)?깨워/.test(s)) s += ' 알람';
+  if (dur && !clock && !/알람|타이머|스톱워치/.test(s) && /(재|세어|세\s*줘|세줘|카운트|기다|있다가|뒤|후|만|타이머|알려|불러|맞춰)/.test(n) && !/(전에|걸렸|지났|동안\s*뭐)/.test(n)) s += ' 타이머';
+  if (!dur && !/스톱워치|타이머/.test(s) && /(시간|초|기록)\s*(좀\s*)?(재|측정|세)/.test(s)) s = '스톱워치 시작';
+  if (/^(라면|컵라면)/.test(n) && !dur && /(타이머|재|세|맞춰|알려)/.test(n)) s = '4분 타이머';
+  return s;
+}
 function fact() {
   const F = window.JV_FACTS || []; if (!F.length) return '';
   let i; do { i = Math.floor(Math.random() * F.length); } while (F.length > 1 && i === lastFact);
@@ -712,7 +757,7 @@ async function handle(raw) {
   try {
     const reply = await route(text);
     if (state === 'think') setState('idle');
-    if (reply) await say(reply);
+    if (reply) { lastReply = reply; await say(reply); }
   } catch (e) {
     if (state === 'think') setState('idle');
     say(e && e.message ? e.message : '처리 중 문제가 생겼습니다.');
@@ -721,13 +766,36 @@ async function handle(raw) {
 
 async function route(raw) {
   const s0 = raw.replace(/^(자비스|jarvis|헤이 자비스|야 자비스)[,\s]*/i, '').trim();
-  const s = normNums(s0);
-  const n = s.replace(/\s+/g, '');
+  let s = normNums(s0);
+  let n = s.replace(/\s+/g, '');
 
   if (!n) return `네, ${S.name}. 말씀하세요.`;
 
+  // 직전에 물어본 것에 대한 대답 ("몇 분으로 할까요?" → "5분")
+  if (pending) {
+    const pk = pending.kind, alive = Date.now() < pending.until; pending = null;
+    if (alive && pk === 'timer' && parseDur(s) && !/알람/.test(s)) return route(s + ' 타이머');
+    if (alive && pk === 'alarm' && /\d/.test(s) && !/타이머/.test(s)) return route(s + ' 알람');
+    if (alive && pk === 'media' && !/^(아니|취소|됐어|그만)/.test(n)) return mediaReply(s0 + ' 틀어줘');
+  }
+  s = canon(s); n = s.replace(/\s+/g, '');
+
+  // 다시 말하기
+  if (/^(다시\s*말해|뭐라고|못\s*들었|한\s*번\s*더\s*말|방금\s*뭐라)/.test(s)) return lastReply || '아직 드린 말씀이 없습니다.';
+  // 방금 만든 것 취소
+  if (/^(취소|취소해|취소해줘|방금\s*거\s*취소|그거\s*취소|없던\s*걸로)/.test(n) && lastMade && Date.now() - lastMade.ts < 15 * 60000) {
+    const lm = lastMade; lastMade = null;
+    if (lm.kind === 'timer') { timers = timers.filter(t => t.id !== lm.id); saveTimers(); renderPlates(); return '방금 맞춘 타이머를 취소했습니다.'; }
+    if (lm.kind === 'alarm') { alarms = alarms.filter(a => a.id !== lm.id); saveAlarms(); renderPlates(); return '방금 맞춘 알람을 취소했습니다.'; }
+  }
+  // 남은 시간 (타이머 우선, 없으면 다음 알람)
+  if (/(얼마나|몇\s*분|몇\s*초|몇\s*시간)\s*(더\s*)?남/.test(s) && !/\d+\s*월/.test(s) && !/타이머|알람/.test(s)) {
+    if (timers.length) s += ' 타이머'; else if (alarms.length) { const a = alarms.slice().sort((x, y) => x.at - y.at)[0]; return `${alarmText(a)} 알람까지 ${durKo(Math.round((a.at - Date.now()) / 60000) * 60000)} 남았습니다.`; }
+    n = s.replace(/\s+/g, '');
+  }
+
   // 멈춤
-  if (/^(그만|조용|쉿|닥쳐|멈춰|스톱|됐어)/.test(n) && !/타이머|스톱워치|알람|음악|노래/.test(n)) { hush(); if (Music.on) Music.stop(); return ''; }
+  if (/^(그만|조용|쉿|닥쳐|멈춰|스톱|됐어)/.test(n) && !/타이머|스톱워치|알람|음악|노래/.test(n) && !(sw.run && /^(멈춰|스톱|정지)/.test(n))) { hush(); if (Music.on) { Music.stop(); renderStatus(); return '음악을 껐습니다.'; } return ''; }
 
   // 호칭
   let m = s.match(/(?:나를|날|저를|절|나를\s*앞으로|앞으로\s*나를)\s*(.+?)\s*(?:이?라고|으로|로)\s*불러/);
@@ -792,11 +860,11 @@ async function route(raw) {
     }
     const p = parseAlarm(s);
     if (p.err === 'invalid') return '시간이 올바르지 않습니다. 예를 들어 "오후 3시 25분에 알람"처럼 말씀해 주세요.';
-    if (p.err) return '몇 시에 알람을 맞출까요? "내일 아침 7시 반에 깨워줘"처럼 말씀해 주세요.';
+    if (p.err) return ask('alarm', '몇 시에 맞출까요?');
     if (alarms.some(a => Math.abs(a.at - p.at) < 30000)) return `${alarmText(alarms.find(a => Math.abs(a.at - p.at) < 30000))} 알람은 이미 있습니다.`;
     if (alarms.length >= 20) return '알람은 20개까지 맞출 수 있습니다.';
     const a = { id: Date.now(), at: p.at, daily: p.daily };
-    alarms.push(a); saveAlarms(); renderPlates();
+    alarms.push(a); saveAlarms(); renderPlates(); lastMade = { kind: 'alarm', id: a.id, ts: Date.now() };
     const left = durKo(Math.round((p.at - Date.now()) / 60000) * 60000 || 60000);
     return `${p.rel ? durKo(p.rel) + ' 뒤, ' : ''}${alarmText(a)}에 알람을 맞췄습니다.` + (p.daily || p.rel ? '' : ` ${left} 남았습니다.`) + (keepAwakeHint() ? ' 알람이 울리려면 이 화면을 켜 두셔야 합니다.' : '');
   }
@@ -812,9 +880,9 @@ async function route(raw) {
       return timers.slice().sort((a, b) => a.end - b.end).map(t => `${durKo(t.total)} 타이머는 ${durKo(t.end - Date.now())} 남았습니다`).join('. ') + '.';
     }
     const ms = parseDur(s);
-    if (!ms) return '몇 분 타이머를 맞출까요? "5분 타이머"처럼 말씀해 주세요.';
+    if (!ms) return ask('timer', '몇 분으로 맞출까요?');
     if (ms > 24 * 3600000) return '타이머는 24시간까지 맞출 수 있습니다.';
-    timers.push({ id: Date.now(), end: Date.now() + ms, total: ms }); saveTimers(); renderPlates();
+    const tid = Date.now(); timers.push({ id: tid, end: Date.now() + ms, total: ms }); saveTimers(); renderPlates(); lastMade = { kind: 'timer', id: tid, ts: Date.now() };
     return `${durKo(ms)} 타이머를 시작합니다.`;
   }
 
@@ -876,14 +944,27 @@ async function route(raw) {
   }
 
   // 색상
-  if (/(색|컬러|테마).*(바꿔|변경|해줘|로)|(빨간|빨강|파란|파랑|하늘|초록|녹색|노란|노랑|금색|골드|보라|주황|분홍|핑크|하얀|흰|아이언맨|기본)\s*(색|으로|컬러)/.test(s)) {
+  if (!/(유튜브|유투브|멜론|애플\s*뮤직|스포티파이)/.test(s) && (/(색|컬러|테마).*(바꿔|변경|해줘|로)|(빨간|빨강|파란|파랑|하늘|초록|녹색|노란|노랑|금색|골드|보라|주황|분홍|핑크|하얀|흰|아이언맨|기본)\s*(색|으로|컬러)/.test(s))) {
     const map = [[/빨간|빨강|레드|아이언맨/, 'red'], [/파란|파랑|하늘|시안|기본/, 'cyan'], [/초록|녹색|그린/, 'green'], [/노란|노랑|금색|골드/, 'gold'], [/보라|퍼플/, 'purple'], [/주황|오렌지/, 'orange'], [/분홍|핑크/, 'pink'], [/하얀|흰|화이트/, 'white']];
     const hit = map.find(([r]) => r.test(s));
     if (!hit) return '빨강, 파랑, 초록, 금색, 보라, 주황, 분홍, 흰색 중에서 골라 주세요.';
     applyColor(hit[1]); saveS(); return '디스플레이 색상을 변경했습니다.';
   }
 
-  // 음악
+  // 음악 서비스 기본값 바꾸기
+  m = s.match(/(유튜브|유투브|멜론|애플\s*뮤직|스포티파이).*(기본|으로\s*(바꿔|설정|해))/);
+  if (m && /(기본|음악\s*(앱|서비스))/.test(s)) {
+    const k = Object.keys(SVC).find(x => SVC[x].re.test(m[1])); S.musicSvc = k; saveS();
+    return `이제 노래는 ${SVC[k].name}에서 찾겠습니다.`;
+  }
+  // 외부 음악·영상 (유튜브·멜론 등)
+  if (PLAY_RE.test(n) && MEDIA_RE.test(s) && !/(꺼|끄|멈춰|정지|그만|중지|스톱|크게|작게|키워|줄여|볼륨)/.test(n)) {
+    const svcNamed = Object.keys(SVC).some(k => SVC[k].re.test(s0));
+    const q = mediaQuery(s0);
+    if (q || svcNamed) return mediaReply(s0);
+    if (/^(다른|아무|그냥)?\s*(노래|음악)/.test(s) && /(찾아|검색)/.test(n)) return ask('media', '어떤 노래를 찾을까요?');
+  }
+  // 음악 (자비스 자체 배경음악)
   if (/음악|노래|bgm|브금/i.test(n)) {
     if (/(꺼|끄|멈춰|정지|그만|중지|스톱)/.test(n)) { if (!Music.on) return '음악이 재생 중이 아닙니다.'; Music.stop(); renderStatus(); return '음악을 껐습니다.'; }
     if (/(크게|키워|올려|높여)/.test(n)) { if (!Music.on) Music.start(); return `음악 볼륨 ${Music.volume(0.15)}퍼센트.`; }
@@ -1263,14 +1344,14 @@ function boot() {
 /* ───────────── 설정 대화상자 ───────────── */
 function openSettings() {
   const f = $('#setForm'); loadVoices();
-  for (const k of ['name', 'bday', 'voice', 'gender', 'pitch', 'rate', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
+  for (const k of ['name', 'bday', 'voice', 'gender', 'pitch', 'rate', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice', 'musicSvc']) if (f.elements[k]) f.elements[k].value = S[k] ?? '';
   for (const k of ['idle', 'wake', 'hourly']) f.elements[k].checked = !!S[k];
   $('#setDlg').showModal();
 }
 $('#setDlg').addEventListener('close', () => {
   if ($('#setDlg').returnValue !== 'ok') { applyColor(S.color); return; }
   const f = $('#setForm'); const prevCity = S.city;
-  for (const k of ['name', 'bday', 'voice', 'gender', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice']) S[k] = (f.elements[k].value || '').trim();
+  for (const k of ['name', 'bday', 'voice', 'gender', 'color', 'city', 'aiKey', 'aiModel', 'ttsKey', 'ttsVoice', 'musicSvc']) S[k] = (f.elements[k].value || '').trim();
   S.pitch = +f.elements.pitch.value || 0;
   S.rate = +f.elements.rate.value || 1;
   for (const k of ['idle', 'wake', 'hourly']) S[k] = f.elements[k].checked;
