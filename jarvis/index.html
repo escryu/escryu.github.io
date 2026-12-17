@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>J.A.R.V.I.S</title>
+<meta name="description" content="iPad용 자비스 음성 비서">
+<meta name="theme-color" content="#02070d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="자비스">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="fx"></canvas>
+
+<div id="hud">
+  <section id="clockBox" class="panel">
+    <div class="tag">LOCAL TIME</div>
+    <div id="clock">--:--<span id="secs">--</span></div>
+    <div id="date">----</div>
+    <div id="greet"></div>
+  </section>
+
+  <section id="core" aria-label="자비스 코어 — 눌러서 말하기"></section>
+
+  <section id="weatherBox" class="panel">
+    <div class="tag">ENVIRONMENT <span id="wPlace"></span></div>
+    <div class="wRow"><div id="wTemp">--°</div><div id="wDesc">위치 확인 중</div></div>
+    <div id="wMeta"></div>
+    <div id="wDays"></div>
+  </section>
+
+  <section id="statusBox" class="panel">
+    <div class="tag">SYSTEM STATUS</div>
+    <ul id="status"></ul>
+    <div id="plates"></div>
+  </section>
+
+  <section id="logBox" class="panel">
+    <div class="tag">COMMS LOG</div>
+    <div id="src"></div>
+    <div id="log"></div>
+  </section>
+
+  <form id="bar" autocomplete="off">
+    <button type="button" id="micBtn" class="btn round" aria-label="말하기">🎙</button>
+    <input id="input" type="text" placeholder="자비스에게 말하거나 입력하세요 — 예: 오후 3시 25분에 알람" enterkeyhint="send">
+    <button type="submit" class="btn" aria-label="보내기">SEND</button>
+    <button type="button" id="helpBtn" class="btn round" aria-label="도움말">?</button>
+    <button type="button" id="setBtn" class="btn round" aria-label="설정">⚙</button>
+  </form>
+</div>
+
+<div id="boot">
+  <div class="bootInner">
+    <div class="bootTitle">J.A.R.V.I.S</div>
+    <div class="bootSub">JUST A RATHER VERY INTELLIGENT SYSTEM</div>
+    <div id="bootLog"></div>
+    <button id="bootBtn" class="btn big">TAP TO INITIALIZE</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<dialog id="setDlg" class="dlg">
+  <form method="dialog" id="setForm">
+    <h2>설정</h2>
+    <label>호칭 <input name="name" placeholder="주인님"></label>
+    <label>생일 (월-일) <input name="bday" placeholder="03-05"></label>
+    <label>목소리 <select name="voice" id="voiceSel"></select></label>
+    <label>말하기 속도 <input name="rate" type="range" min="0.7" max="1.4" step="0.05"></label>
+    <label>테마 색
+      <select name="color">
+        <option value="cyan">시안 (기본)</option><option value="red">레드</option><option value="gold">골드</option>
+        <option value="green">그린</option><option value="purple">퍼플</option><option value="orange">오렌지</option>
+        <option value="pink">핑크</option><option value="white">화이트</option>
+      </select>
+    </label>
+    <label>날씨 도시 고정 (비우면 현재 위치) <input name="city" placeholder="예: 부산"></label>
+    <label class="chk"><input type="checkbox" name="idle"> 10분마다 재미있는 이야기</label>
+    <label class="chk"><input type="checkbox" name="wake"> 화면 꺼지지 않게 (거치 모드)</label>
+    <label class="chk"><input type="checkbox" name="hourly"> 정각마다 시간 알림</label>
+    <fieldset>
+      <legend>AI 대화 (선택)</legend>
+      <p class="note">Claude API 키를 넣으면 명령이 아닌 질문에도 AI가 답합니다. 키는 이 iPad에만 저장되고 api.anthropic.com으로만 전송됩니다. 사용량만큼 요금이 청구됩니다.</p>
+      <label>API 키 <input name="aiKey" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
+      <label>모델
+        <select name="aiModel">
+          <option value="claude-opus-5-5">Claude Opus 5.5 (기본)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (빠르고 저렴)</option>
+        </select>
+      </label>
+    </fieldset>
+    <div class="dlgBtns">
+      <button type="button" id="resetBtn" class="btn danger">데이터 초기화</button>
+      <button value="cancel" class="btn">취소</button>
+      <button value="ok" id="saveBtn" class="btn primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="helpDlg" class="dlg">
+  <form method="dialog">
+    <h2>자비스 사용법</h2>
+    <p class="note">가운데 코어나 🎙 버튼을 누르고 말하세요. 키보드가 연결돼 있으면 <b>스페이스바</b>로도 됩니다. 입력창에 글로 써도 됩니다.</p>
+    <div class="cmds">
+      <div><b>시간·날짜</b> 몇 시야 · 오늘 며칠이야 · 무슨 요일이야</div>
+      <div><b>날씨</b> 날씨 어때 · 내일 날씨 · 부산 날씨</div>
+      <div><b>알람</b> 오후 3시 25분에 알람 · 내일 아침 7시 반에 깨워줘 · 매일 6시 알람 · 알람 목록 · 7시 알람 취소</div>
+      <div><b>타이머</b> 5분 타이머 · 1시간 30분 뒤에 알려줘 · 타이머 얼마 남았어 · 타이머 취소</div>
+      <div><b>스톱워치</b> 측정 시작 · 정지 · 계속 · 초기화</div>
+      <div><b>계산</b> 128 곱하기 7 · 삼십오 더하기 칠 · (3+4)*2</div>
+      <div><b>기억</b> 차 키는 현관 서랍에 있다고 기억해 · 차 키 어디 있어 · 뭐 기억해 · 차 키 잊어버려</div>
+      <div><b>지식</b> 블랙홀이 뭐야 · 세종대왕에 대해 알려줘 (위키백과)</div>
+      <div><b>음악</b> 음악 틀어줘 · 음악 꺼 · 음악 크게 / 작게</div>
+      <div><b>화면</b> 빨간색으로 바꿔 · 인트로 다시 · 화면 켜둬</div>
+      <div><b>기타</b> 심심해 · 재미있는 이야기 해줘 · 나를 토니라고 불러 · 내 생일은 5월 29일이야 · 뭐 할 수 있어</div>
+    </div>
+    <h3>홈 화면에 추가</h3>
+    <p class="note">Safari에서 공유 버튼 → <b>홈 화면에 추가</b>를 누르면 앱처럼 전체 화면으로 열립니다.</p>
+    <h3>알아둘 점</h3>
+    <p class="note">iPad에서는 웹앱이 백그라운드에서 동작할 수 없어서, 알람·타이머·잡담은 <b>자비스 화면이 켜져 있을 때만</b> 작동합니다. 거치대에 세워 두고 “화면 켜둬” 상태로 쓰세요. 화면을 끈 상태에서도 꼭 울려야 하는 알람은 “시리야, 7시에 알람 맞춰줘”로 iPad 기본 시계 앱에 맡기는 것이 확실합니다.</p>
+    <h3>Siri로 부르기</h3>
+    <p class="note">단축어 앱 → ＋ → “URL 열기” 동작에 <code>https://escryu.github.io/jarvis/</code> 입력 → 이름을 “자비스”로 저장하면 “시리야, 자비스”로 열 수 있습니다. (Safari에서 열립니다.)</p>
+    <div class="dlgBtns"><button class="btn primary">닫기</button></div>
+  </form>
+</dialog>
+
+<script src="facts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
